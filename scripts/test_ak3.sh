@@ -56,7 +56,7 @@ for img in "${imgs[@]}"; do
 		|| { echo "test_ak3: the zip's scripts changed shape (BLOCK=boot, ak3-core's /dev/* case)"; exit 1; }
 	cat > "$T/run.sh" <<'EOF'
 set +e
-getprop() { case $1 in ro.boot.slot_suffix) echo _a;; ro.soc.model) echo SM8750;; sys.boot_completed) echo 1;; esac; }
+getprop() { case $1 in ro.boot.slot_suffix) echo _a;; ro.soc.model) echo SM8750;; ro.product.model) echo PJZ110;; sys.boot_completed) echo 1;; esac; }
 dd() {	# the partition is a file: the zero fill stops at its size
 	local a ifz= of=
 	for a; do case $a in if=/dev/zero) ifz=1;; of=*) of=${a#of=};; esac; done

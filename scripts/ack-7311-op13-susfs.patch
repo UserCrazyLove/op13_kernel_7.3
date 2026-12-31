@@ -3623,18 +3623,13 @@ diff --git a/fs/namei.c b/fs/namei.c
 diff --git a/fs/namespace.c b/fs/namespace.c
 --- a/fs/namespace.c
 +++ b/fs/namespace.c
-@@ -34,9 +34,24 @@
- #include <linux/mnt_idmapping.h>
- #include <linux/pidfs.h>
- #include <linux/nstree.h>
-+#ifdef CONFIG_KSU_SUSFS
-+#include <linux/susfs_def.h>
-+#endif // #ifdef CONFIG_KSU_SUSFS
+@@ -38,6 +38,19 @@
  
  #include "pnode.h"
  #include "internal.h"
 +
 +#ifdef CONFIG_KSU_SUSFS
++#include <linux/susfs_def.h>
 +int susfs_get_non_sus_mnt_id_from_mnt(struct mount *orig_mnt);
 +u64 susfs_get_non_sus_mnt_id_unique_from_mnt(struct mount *orig_mnt);
 +struct vfsmount *susfs_get_non_sus_vfsmnt_from_vfsmnt(struct vfsmount *vfsmnt);

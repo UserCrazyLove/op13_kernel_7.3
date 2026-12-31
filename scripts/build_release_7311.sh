@@ -48,7 +48,7 @@ for repo in mods8750 msm8750 hmbird; do
         exit 1
     }
 done
-for patch in memcomp-select autofdo ptshare hans sched midas; do
+for patch in memcomp-select autofdo ptshare hans sched midas fixes-r6 runtime-const mm-perf oryon-tune mthp-64k ramoops-dt; do
     git -C "$C" apply --reverse --check "$ROOT/scripts/ack-7311-op13-$patch.patch" || {
         echo "build_release_7311: check the prepared GKI tree ($patch)" >&2
         exit 1
@@ -83,9 +83,20 @@ check_release_config() {
         echo 'Full LTO requires a prepared kernel supporting Rust Binder with MODVERSIONS and BTF under LTO. Stock 7.3.11 excludes this combination.' >&2
         exit 1
     fi
-    for opt in PTSHARE PER_VMA_LOCK SPLIT_PTE_PTLOCKS AUTOFDO_CLANG SCHED_BORE \
+    for opt in FUNCTION_ALIGNMENT_16B CRC32_ARCH CRYPTO_CRC32 CRYPTO_CRC32C \
+               CRYPTO_GHASH_ARM64_CE CRYPTO_AES_ARM64_CE_BLK CRYPTO_AES_ARM64_CE_CCM \
+               CRYPTO_SHA3 CRYPTO_SM3 CRYPTO_SM4_ARM64_CE CRYPTO_SM4_ARM64_CE_BLK \
+               CRYPTO_SM4_ARM64_CE_CCM CRYPTO_SM4_ARM64_CE_GCM \
+               CRYPTO_LIB_AES_ARCH CRYPTO_LIB_SHA1_ARCH CRYPTO_LIB_SHA256_ARCH \
+               CRYPTO_LIB_SHA512_ARCH CRYPTO_LIB_SHA3_ARCH CRYPTO_LIB_SM3_ARCH \
+               CRYPTO_LIB_CHACHA_ARCH CRYPTO_LIB_POLY1305_ARCH CRYPTO_LIB_GF128HASH_ARCH CRYPTO_LIB_NH_ARCH \
+               PTSHARE PER_VMA_LOCK SPLIT_PTE_PTLOCKS AUTOFDO_CLANG SCHED_BORE \
                SCHED_CLASS_EXT ANDROID_BINDER_IPC_RUST ANDROID_VENDOR_HOOKS CPU_FREQ_TIMES \
                ANDROID_VENDOR_OEM_DATA CGROUP_FREEZER CFS_BANDWIDTH NETFILTER IPV6 \
+               PREEMPT_LAZY RCU_LAZY RCU_NOCB_CPU RCU_NOCB_CPU_DEFAULT_ALL WQ_POWER_EFFICIENT_DEFAULT \
+               TRANSPARENT_HUGEPAGE TRANSPARENT_HUGEPAGE_MADVISE TRANSPARENT_HUGEPAGE_SHMEM_HUGE_ADVISE \
+               BPF_UNPRIV_DEFAULT_OFF HWMON SCSI_UFS_HWMON CONFIGFS_FS \
+               PSTORE PSTORE_RAM PSTORE_CONSOLE PSTORE_PMSG PSTORE_COMPRESS \
                MEMCOMP CRYPTO_LZ4 CRYPTO_LZ4HC CRYPTO_ZSTD \
                DEBUG_INFO_BTF_MODULES MODULE_SIG MODVERSIONS; do
         grep -qx "CONFIG_$opt=y" "$O/.config" || {
@@ -93,14 +104,24 @@ check_release_config() {
             exit 1
         }
     done
+    grep -qx 'CONFIG_FUNCTION_ALIGNMENT=16' "$O/.config" || {
+        echo 'build_release_7311: need CONFIG_FUNCTION_ALIGNMENT=16' >&2
+        exit 1
+    }
     grep -qx 'CONFIG_MEMCOMP_DEFAULT_COMPRESSOR="lz4"' "$O/.config" || {
         echo 'build_release_7311: need CONFIG_MEMCOMP_DEFAULT_COMPRESSOR="lz4"' >&2
         exit 1
     }
-    if grep -qx 'CONFIG_HUGETLB_PAGE=y' "$O/.config"; then
-        echo 'build_release_7311: PTShare requires HugeTLB off' >&2
-        exit 1
-    fi
+    for off in TRANSPARENT_HUGEPAGE_SHMEM_HUGE_NEVER \
+               HUGETLB_PAGE ZRAM ZSWAP ARM64_SVE ARM64_SME ARM_SPE_PMU \
+               PREEMPT RCU_LAZY_DEFAULT_OFF SCHED_SMT SCHED_PROXY_EXEC \
+               IOSCHED_BFQ BLK_DEBUG_FS BLK_WBT BLK_CGROUP_IOCOST F2FS_IOSTAT \
+               SLUB_DEBUG MEM_ALLOC_PROFILING DEBUG_MEMORY_INIT RCU_TRACE KUNIT DAMON; do
+        if grep -Eq "^CONFIG_$off=[ym]$" "$O/.config"; then
+            echo "build_release_7311: CONFIG_$off must be disabled" >&2
+            exit 1
+        fi
+    done
 }
 
 # 1. Build 7.3.11-bushi.love GKI Image + signed modules
@@ -122,9 +143,20 @@ fi
     -e MEMCOMP --set-str MEMCOMP_DEFAULT_COMPRESSOR lz4 -d MEMCOMP_DEBUG_STATS \
     -e ZSMALLOC --set-val ZSMALLOC_CHAIN_SIZE 16 -d ZSMALLOC_STAT \
     -e CRYPTO_LZ4 -e CRYPTO_LZ4HC -e CRYPTO_ZSTD \
+    -e CRYPTO_AES_ARM64_CE_CCM -e CRYPTO_SHA3 -e CRYPTO_SM3 -e CRYPTO_CRC32 -e CRYPTO_CRC32C \
+    -e CRYPTO_SM4_ARM64_CE -e CRYPTO_SM4_ARM64_CE_BLK -e CRYPTO_SM4_ARM64_CE_CCM -e CRYPTO_SM4_ARM64_CE_GCM \
+    -d ARM64_SVE -d ARM64_SME -d ARM_SPE_PMU \
+    -d PREEMPT -e PREEMPT_LAZY -d SCHED_SMT -d SCHED_PROXY_EXEC \
+    -e RCU_LAZY -d RCU_LAZY_DEFAULT_OFF -e RCU_NOCB_CPU -e RCU_NOCB_CPU_DEFAULT_ALL \
+    -e WQ_POWER_EFFICIENT_DEFAULT \
     -e SCHED_BORE -e SCHED_CLASS_EXT -e AUTOFDO_CLANG -e CPU_FREQ_TIMES \
     -d HUGETLBFS -e PTSHARE \
-    -d SLUB_DEBUG -d MEM_ALLOC_PROFILING \
+    -e TRANSPARENT_HUGEPAGE -e TRANSPARENT_HUGEPAGE_MADVISE \
+    -d TRANSPARENT_HUGEPAGE_SHMEM_HUGE_NEVER -e TRANSPARENT_HUGEPAGE_SHMEM_HUGE_ADVISE \
+    -e BPF_UNPRIV_DEFAULT_OFF -e HWMON -e SCSI_UFS_HWMON -e CONFIGFS_FS \
+    -e PSTORE -e PSTORE_RAM -e PSTORE_CONSOLE -e PSTORE_PMSG -e PSTORE_COMPRESS \
+    -d IOSCHED_BFQ -d BLK_DEBUG_FS -d BLK_WBT -d BLK_CGROUP_IOCOST -d F2FS_IOSTAT \
+    -d SLUB_DEBUG -d MEM_ALLOC_PROFILING -d DEBUG_MEMORY_INIT -d RCU_TRACE -d KUNIT -d DAMON \
     --set-str INITRAMFS_SOURCE "" \
     --set-str CMDLINE "$GKI_CMDLINE"
 "${KMAKE[@]}" olddefconfig > /dev/null
@@ -138,7 +170,7 @@ rm -rf "$GKI_STAGE" && mkdir -p "$GKI_STAGE"
 "${GKI_MAKE[@]}" -j"$JOBS" modules_install INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="$GKI_STAGE"
 VARIANT=release python3 -I "$ROOT/scripts/verify_gki_7311.py" "$GKI_STAGE"
 
-# 2. Build & verify the 408 base modules (SoC 249 + Media 36 + Vendor 59 + Audcam 64)
+# 2. Build & verify the 407 base modules (SoC 248 + Media 36 + Vendor 59 + Audcam 64)
 # and the separately verified OP13 vendor additions.
 export VARIANT=release
 op13_gki_identity > "$GKI_STAGE/op13-gki.id"
@@ -158,7 +190,7 @@ op13_require_stage "$AUDCAM_WORK/logs"
 MOD_SRC=$AUDCAM_WORK/stage/lib/modules/$REL
 
 # 3. Build helpers & stage module layer
-PROD_CMDLINE="op13_modload_tolerate=1 driver_async_probe=synaptics_tcm_spi,synaptics_tcm_hbp oplus_bsp_synaptics_tcm2.async_probe=1 msm_drm.k618_bl_level=1433 log_buf_len=16M sysctl.kernel.panic_on_oops=0 panic=5 android_arch_task_struct_size=512 sched_proxy_exec=0 erofs.reserved_pages=64 restrict_cma_redirect=false sysctl.kernel.sched_util_clamp_min_rt_default=0 fw_devlink=on"
+PROD_CMDLINE="op13_modload_tolerate=1 driver_async_probe=synaptics_tcm_spi,synaptics_tcm_hbp oplus_bsp_synaptics_tcm2.async_probe=1 msm_drm.k618_bl_level=1433 log_buf_len=16M sysctl.kernel.panic_on_oops=0 panic=5 android_arch_task_struct_size=512 erofs.reserved_pages=64 restrict_cma_redirect=false sysctl.kernel.sched_util_clamp_min_rt_default=0 fw_devlink=on"
 
 rm -rf "$B" && mkdir -p "$T/rd/lib/modules" "$T/mods/lib/modules/$REL/kernel" "$B/helpers" "$B/tango32"
 cp "$ROOT/modules/k618_load.c" "$B/helpers/"
@@ -249,6 +281,7 @@ cp "$M/modules.alias" "$M/modules.softdep" "$M/modules.builtin" "$M/modules.buil
 # batch, ahead of HMBird and HANS, outside parallel first-stage init.
 cat > "$B/late-extras.list" <<'EOF'
 sched-walt
+cpu_mpam
 sched-penalty
 cpufreq_bouncing
 oplus_bsp_sched_assist
