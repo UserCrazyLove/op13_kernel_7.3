@@ -2330,6 +2330,725 @@ index 6d138b5..2100928 100644
  #undef TRACE_INCLUDE_FILE
  #define TRACE_INCLUDE_FILE sde_rotator_trace
  
+diff --git a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_gmu.h b/vendor/qcom/opensource/graphics-kernel/adreno_gen8_gmu.h
+--- a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_gmu.h
++++ b/vendor/qcom/opensource/graphics-kernel/adreno_gen8_gmu.h
+@@ -19,6 +19,24 @@
+ 	struct opp_desc cx_votes[MAX_CX_LEVELS];
+ };
+ 
++#define GEN8_UV_MAX_STEP 6
++
++/* Positive states are requested steps. Only faults can bypass device->mutex. */
++enum gen8_uv_state {
++	GEN8_UV_RECOVERY = -2,
++	GEN8_UV_RESET = -1,
++	GEN8_UV_STOCK = 0,
++};
++
++struct gen8_gpu_uv {
++	struct opp_gx_desc steps[GEN8_UV_MAX_STEP][MAX_GX_LEVELS];
++	atomic_t state;
++	u32 rollbacks;
++	u32 max_step;
++	u32 active;	/* Last acknowledged GPU_PERF step, including across slumber */
++	bool switching;	/* Manual transition, including the unlocked drain interval */
++};
++
+ /**
+  * struct gen8_gmu_device - GMU device structure
+  * @ver: GMU Version information
+@@ -76,6 +94,8 @@
+ 	u32 switch_to_unsec_hdr;
+ 	/** @dcvs_table: Table for gpu dcvs levels */
+ 	struct gen8_dcvs_table dcvs_table;
++	struct gen8_gpu_uv uv;
++	u32 perf_cmd[200];
+ 	/** @dcvs_cmdbuf: Pointer to the table to pass DCVS data to GMU */
+ 	u32 *dcvs_cmdbuf;
+ 	/** @gmu_scaling_cmdbuf: Pointer to the table to pass GMU power levels */
+@@ -83,6 +103,40 @@
+ };
+ 
++static inline struct opp_gx_desc *gen8_uv_votes(struct gen8_gmu_device *gmu, u32 step)
++{
++	if (!step || step > gmu->uv.max_step)
++		return gmu->dcvs_table.gx_votes;
++
++	return gmu->uv.steps[step - 1];
++}
++
++static inline bool gen8_uv_pending(struct gen8_gpu_uv *uv)
++{
++	int state = atomic_read(&uv->state);
++
++	return state < 0 || state != uv->active;
++}
++
++/*
++ * May run from a fault interrupt or OOB timeout. Latch recovery until
++ * a cold boot sends stock and receives its ACK. Never send HFI here.
++ */
++static inline bool gen8_uv_rollback(struct gen8_gmu_device *gmu)
++{
++	atomic_t *state = &gmu->uv.state;
++	int old = atomic_read(state);
++
++	/* Even a stock-to-UV transition must abort if the drain faults. */
++	while (old != GEN8_UV_RECOVERY &&
++	       (old != GEN8_UV_STOCK || READ_ONCE(gmu->uv.switching))) {
++		if (atomic_try_cmpxchg(state, &old, GEN8_UV_RECOVERY))
++			return true;
++	}
++
++	return old == GEN8_UV_RECOVERY;
++}
++
+ /* Helper function to get to gen8 gmu device from adreno device */
+ struct gen8_gmu_device *to_gen8_gmu(struct adreno_device *adreno_dev);
+ 
+ /* Helper function to get to adreno device from gen8 gmu device */
+diff --git a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_gmu.c b/vendor/qcom/opensource/graphics-kernel/adreno_gen8_gmu.c
+--- a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_gmu.c
++++ b/vendor/qcom/opensource/graphics-kernel/adreno_gen8_gmu.c
+@@ -510,7 +510,8 @@
+ 		if (req == oob_perfcntr)
+ 			gmu->num_oob_perfcntr--;
+ 		WARN(1, "OOB request %s timed out\n", oob_to_str(req));
+ 		ret = -ETIMEDOUT;
++		gen8_uv_rollback(gmu);
+ 		gmu_core_fault_snapshot(device, GMU_FAULT_OOB_SET);
+ 		trigger_reset_recovery(adreno_dev, req);
+ 	}
+diff --git a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hfi.c b/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hfi.c
+--- a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hfi.c
++++ b/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hfi.c
+@@ -315,6 +315,9 @@
+ 	u32 *cmd = data;
+ 	struct gen8_hfi *hfi = &gmu->hfi;
+ 	u32 seqnum = atomic_inc_return(&hfi->seqnum);
++	bool uv_perf = data == gmu->perf_cmd && gmu->uv.max_step;
++	u32 timeout_ms = HFI_RSP_TIMEOUT;
++	unsigned long deadline = jiffies + msecs_to_jiffies(timeout_ms);
+ 
+ 	*cmd = MSG_HDR_SET_SEQNUM_SIZE(*cmd, seqnum, size_bytes >> 2);
+ 	if (ret_cmd == NULL)
+@@ -328,7 +331,7 @@
+ 
+ poll:
+ 	rc = poll_gmu_reg(adreno_dev, GEN8_GMUCX_GMU2HOST_INTR_INFO,
+-		HFI_IRQ_MSGQ_MASK, HFI_IRQ_MSGQ_MASK, HFI_RSP_TIMEOUT);
++		HFI_IRQ_MSGQ_MASK, HFI_IRQ_MSGQ_MASK, timeout_ms);
+ 
+ 	if (rc) {
+ 		dev_err(GMU_PDEV_DEV(device),
+@@ -347,8 +350,27 @@
+ 
+ 	rc = gen8_hfi_process_queue(gmu, HFI_MSG_ID, ret_cmd);
+ 
++	/* Trace/debug traffic must not restart the GPU_PERF timeout. */
++	if (uv_perf && rc == -EAGAIN) {
++		unsigned long now = jiffies;
++
++		if (time_after_eq(now, deadline)) {
++			gmu_core_fault_snapshot(device, GMU_FAULT_SEND_CMD_WAIT_INLINE);
++			return -ETIMEDOUT;
++		}
++		timeout_ms = jiffies_to_msecs(deadline - now);
++	}
++
++	/*
++	 * F2H_MSG_ERR can also end the poll. Require a complete ACK matched
++	 * by gen8_receive_ack_cmd before generic_req checks the result word.
++	 */
++	if (uv_perf && !rc && (MSG_HDR_GET_TYPE(ret_cmd->results[0]) != HFI_MSG_ACK ||
++	    MSG_HDR_GET_SIZE(ret_cmd->results[0]) < 3))
++		return -EPROTO;
++
+ 	/* If ACK not received, try polling again */
+ 	if (rc == -EAGAIN)
+ 		goto poll;
+ 
+ 	return rc;
+@@ -504,7 +526,8 @@
+ 	const struct adreno_gpudev *gpudev = ADRENO_GPU_DEVICE(ADRENO_DEVICE(device));
+ 	u64 ticks = gpudev->read_alwayson(ADRENO_DEVICE(device));
+ 	struct hfi_err_cmd *cmd = rcvd;
+ 
++	gen8_uv_rollback(gmu);
+ 	dev_err(GMU_PDEV_DEV(device), "HFI Error Received: %d %d %.16s\n",
+ 			((cmd->error_code >> 16) & 0xffff),
+ 			(cmd->error_code & 0xffff),
+@@ -749,38 +772,70 @@
+ 	 * Buffer to store either hfi_table_cmd or hfi_dcvstable_cmd.
+ 	 * Current max size for either is 165 dwords.
+ 	 */
+-	static u32 cmd_buf[200];
+ 	struct gen8_gmu_device *gmu = to_gen8_gmu(adreno_dev);
++	u32 *cmd_buf = gmu->perf_cmd;
++	struct gen8_gpu_uv *uv = &gmu->uv;
+ 	struct gen8_dcvs_table *tbl = &gmu->dcvs_table;
+ 	struct hfi_table_cmd *cmd = (struct hfi_table_cmd *)&cmd_buf[0];
+ 	u32 dword_off;
++	int state = atomic_read(&uv->state);
++	u32 step = state > 0 ? state : 0;
++	bool recovering = state == GEN8_UV_RECOVERY;
++	int ret;
+ 
+-	/* Already setup, so just send cmd */
+-	if (cmd->hdr)
+-		return gen8_hfi_send_generic_req(adreno_dev, cmd,
+-				MSG_HDR_GET_SIZE(cmd->hdr) << 2);
+-
+-	if (tbl->gpu_level_num > MAX_GX_LEVELS || tbl->gmu_level_num > MAX_CX_LEVELS)
++	if (tbl->gpu_level_num > MAX_GX_LEVELS || tbl->gmu_level_num > MAX_CX_LEVELS ||
++	    step > uv->max_step) {
++		gen8_uv_rollback(gmu);
+ 		return -EINVAL;
++	}
++
++	/*
++	 * The device mutex excludes sysfs. Re-arm the IRQ latch during a
++	 * restore so a second fault cannot be cleared by this stock ACK.
++	 */
++	if (recovering) {
++		state = GEN8_UV_RESET;
++		atomic_set(&uv->state, state);
++	}
++
++	/* Rebuild on every cold boot, including retries and unchanged steps. */
++	memset(cmd_buf, 0, sizeof(gmu->perf_cmd));
+ 
+ 	/* CMD starts with struct hfi_table_cmd data */
+ 	cmd->type = HFI_TABLE_GPU_PERF;
+ 	dword_off = sizeof(*cmd) >> 2;
+ 
+ 	/* Fill in the table entry and data starting at dword_off */
+ 	dword_off += _fill_table_entry((struct hfi_table_entry *)&cmd_buf[dword_off],
+ 			tbl->gpu_level_num, sizeof(struct opp_gx_desc),
+-			(u32 *)tbl->gx_votes);
++			(u32 *)gen8_uv_votes(gmu, step));
+ 
+ 	/* Fill in the table entry and data starting at dword_off */
+ 	dword_off += _fill_table_entry((struct hfi_table_entry *)&cmd_buf[dword_off],
+ 			tbl->gmu_level_num, sizeof(struct opp_desc),
+ 			(u32 *)tbl->cx_votes);
+ 
+ 	cmd->hdr = CREATE_MSG_HDR(H2F_MSG_TABLE, HFI_MSG_CMD);
+ 	cmd->hdr = MSG_HDR_SET_SIZE(cmd->hdr, dword_off);
+ 
+-	return gen8_hfi_send_generic_req(adreno_dev, cmd, dword_off << 2);
++	if (atomic_read(&uv->state) != state)
++		return -EIO;
++
++	ret = gen8_hfi_send_generic_req(adreno_dev, cmd, dword_off << 2);
++	if (ret) {
++		gen8_uv_rollback(gmu);
++		return ret;
++	}
++
++	/* A racing fault always wins. Only a successful stock ACK ends recovery. */
++	if (atomic_cmpxchg(&uv->state, state, step) != state)
++		return -EIO;
++
++	uv->active = step;
++	if (recovering)
++		uv->rollbacks++;
++
++	return 0;
+ }
+ 
+ int gen8_hfi_start(struct adreno_device *adreno_dev)
+diff --git a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hwsched.c b/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hwsched.c
+--- a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hwsched.c
++++ b/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hwsched.c
+@@ -55,6 +55,8 @@
+ void gen8_hwsched_fault(struct adreno_device *adreno_dev, u32 fault)
+ {
++	gen8_uv_rollback(to_gen8_gmu(adreno_dev));
++
+ 	/*
+ 	 * Wake up any threads that may be sleeping waiting for the hardware fence unack count to
+ 	 * drop to a desired threshold.
+ 	 */
+@@ -398,11 +400,17 @@
+ 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+ 	int ret = 0;
+ 
++	/* Catch faults left pending as the device went to sleep, before clearing them. */
++	if (adreno_gpu_fault(adreno_dev) || device->gmu_fault)
++		gen8_uv_rollback(to_gen8_gmu(adreno_dev));
++
+ 	kgsl_pwrctrl_request_state(device, KGSL_STATE_AWARE);
+ 
+ 	ret = kgsl_pwrctrl_enable_cx_gdsc(device);
+-	if (ret)
+-		return ret;
++	if (ret) {
++		gen8_uv_rollback(to_gen8_gmu(adreno_dev));
++		return ret;
++	}
+ 
+ 	/* Start the GMU at the lowest available frequency level */
+ 	ret = gmu_core_enable_clks(device, 0);
+@@ -452,7 +460,8 @@
+ 
+ 	return 0;
+ err:
++	gen8_uv_rollback(to_gen8_gmu(adreno_dev));
+ 	gen8_gmu_irq_disable(adreno_dev);
+ 	gen8_hwsched_soccp_vote(adreno_dev, false);
+ 
+ 	if (device->gmu_fault) {
+@@ -467,8 +476,9 @@
+ 
+ gdsc_off:
++	gen8_uv_rollback(to_gen8_gmu(adreno_dev));
+ 	kgsl_pwrctrl_disable_cx_gdsc(device);
+ 
+ 	gmu_core_rdpm_cx_freq_update(device, 0);
+ 
+ 	return ret;
+ }
+@@ -530,12 +540,16 @@
+ 	if (ret)
+ 		goto error;
+ 
+ 	ret = gen8_rscc_sleep_sequence(adreno_dev);
++	if (ret)
++		gen8_uv_rollback(to_gen8_gmu(adreno_dev));
+ 
+ 	gmu_core_rdpm_mx_freq_update(device, 0);
+ 
+ 	/* Now that we are done with GMU and GPU, Clear the GBIF */
+ 	ret = gen8_halt_gbif(adreno_dev);
++	if (ret)
++		gen8_uv_rollback(to_gen8_gmu(adreno_dev));
+ 
+ 	gen8_gmu_irq_disable(adreno_dev);
+ 
+@@ -554,8 +568,9 @@
+ 	return ret;
+ 
+ error:
++	gen8_uv_rollback(to_gen8_gmu(adreno_dev));
+ 	gen8_gmu_irq_disable(adreno_dev);
+ 	gen8_hwsched_hfi_stop(adreno_dev);
+ 	gen8_hwsched_gmu_suspend(adreno_dev, false);
+ 
+ 	return ret;
+@@ -649,8 +664,10 @@
+ err:
+ 	gen8_gmu_oob_clear(device, oob_gpu);
+ 
+-	if (ret)
+-		gen8_hwsched_gmu_power_off(adreno_dev);
++	if (ret) {
++		gen8_uv_rollback(to_gen8_gmu(adreno_dev));
++		gen8_hwsched_gmu_power_off(adreno_dev);
++	}
+ 
+ 	return ret;
+ }
+@@ -1547,8 +1564,10 @@
+ 	struct adreno_hwsched_hw_fence *hwf = &adreno_dev->hwsched.hw_fence;
+ 	int ret;
+ 
++	gen8_uv_rollback(gmu);
++
+ 	/*
+ 	 * Any pending context unregister packets will be lost
+ 	 * since we hard reset the GMU. This means any threads waiting
+ 	 * for context unregister hfi ack will timeout. Wake them
+ 	 * to avoid false positive ack timeout messages later.
+diff --git a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hwsched_hfi.c b/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hwsched_hfi.c
+--- a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hwsched_hfi.c
++++ b/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hwsched_hfi.c
+@@ -1796,6 +1796,10 @@
+ 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+ 	struct gmu_core_device *gmu_core = &device->gmu_core;
+ 
++	/* Both GMU and GPU scratch contain state from the previous cold boot. */
++	if (gen8_uv_pending(&gmu->uv))
++		return false;
++
+ 	if (gmu_core->warmboot_enabled && test_bit(GMU_PRIV_WARMBOOT_GMU_INIT_DONE, &gmu->flags)
+ 		&& test_bit(GMU_PRIV_WARMBOOT_GPU_BOOT_DONE, &gmu->flags) &&
+ 		!test_bit(GMU_FORCE_COLDBOOT, &device->gmu_core.flags))
+@@ -4225,7 +4229,11 @@
+ 	struct hfi_context_bad_cmd *in = (struct hfi_context_bad_cmd *)adreno_dev->hwsched.ctxt_bad;
+ 	int ret;
+ 
++	/* GX-only reset would leave the previous GMU performance table live. */
++	if (gen8_uv_rollback(gmu))
++		return -EOPNOTSUPP;
++
+ 	if (!test_bit(ADRENO_HWSCHED_GPU_SOFT_RESET, &adreno_dev->hwsched.flags))
+ 		return -EOPNOTSUPP;
+ 
+ 	if (adreno_dev->hwsched.reset_type != GMU_GPU_SOFT_RESET)
+diff --git a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_rpmh.c b/vendor/qcom/opensource/graphics-kernel/adreno_gen8_rpmh.c
+--- a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_rpmh.c
++++ b/vendor/qcom/opensource/graphics-kernel/adreno_gen8_rpmh.c
+@@ -4,7 +4,8 @@
+  * Copyright (c) 2023-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+  */
+ 
++#include <linux/of.h>
+ #include <soc/qcom/cmd-db.h>
+ 
+ #include "adreno.h"
+ #include "adreno_gen8.h"
+@@ -104,6 +105,107 @@
+ 	return 0;
+ }
+ 
++static bool gen8_uv_arc_valid(const struct rpmh_arc_vals *arc)
++{
++	u32 i;
++
++	if (arc->num < 2 || arc->num > 256 || IS_ERR_OR_NULL(arc->val) || arc->val[0])
++		return false;
++
++	for (i = 1; i < arc->num; i++)
++		if (!arc->val[i] || arc->val[i] < arc->val[i - 1])
++			return false;
++
++	return true;
++}
++
++/* Build immutable profiles once, while the cmd-db rail descriptions are available. */
++static void gen8_uv_init(struct adreno_device *adreno_dev,
++		const struct rpmh_arc_vals *gfx, const struct rpmh_arc_vals *secondary)
++{
++	struct gen8_gmu_device *gmu = to_gen8_gmu(adreno_dev);
++	struct gen8_gpu_uv *uv = &gmu->uv;
++	const struct gen8_dcvs_table *tbl = &gmu->dcvs_table;
++	const struct opp_gx_desc *stock = tbl->gx_votes;
++	u32 lower[MAX_GX_LEVELS] = { 0 };
++	u32 n = tbl->gpu_level_num, prev = 0, floor_idx = 0;
++	u32 available = 0, max_step, step, i;
++	struct device_node *np;
++
++	memset(uv, 0, sizeof(*uv));
++	atomic_set(&uv->state, GEN8_UV_STOCK);
++
++	if ((!adreno_is_gen8_0_0(adreno_dev) && !adreno_is_gen8_0_1(adreno_dev)) ||
++	    ADRENO_GPU_DEVICE(adreno_dev) != &adreno_gen8_hwsched_gpudev.base ||
++	    !of_machine_is_compatible("qcom,sun"))
++		return;
++
++	/* OnePlus 13 (Dodge) overlay, independent of the bootloader model string. */
++	np = of_find_node_by_name(NULL, "devinfo_dodge");
++	if (!np)
++		return;
++	of_node_put(np);
++
++	if (n < 5 || n > MAX_GX_LEVELS || stock[0].freq || stock[0].vote ||
++	    !gen8_uv_arc_valid(gfx) || !gen8_uv_arc_valid(secondary))
++		return;
++
++	for (i = 1; i < n; i++) {
++		u32 vote = stock[i].vote;
++		u32 idx = FIELD_GET(GENMASK(7, 0), vote);
++		u32 sec = FIELD_GET(GENMASK(15, 8), vote);
++
++		if (!idx || idx >= gfx->num || idx < prev ||
++		    gfx->val[idx] != FIELD_GET(GENMASK(31, 16), vote) ||
++		    !stock[i].freq || stock[i].freq < stock[i - 1].freq)
++			return;
++
++		/* RPMh selects the first sufficient secondary corner, or its maximum. */
++		if (!sec || sec >= secondary->num ||
++		    secondary->val[sec - 1] >= gfx->val[idx] ||
++		    (sec + 1 < secondary->num && secondary->val[sec] < gfx->val[idx]))
++			return;
++
++		prev = idx;
++		/*
++		 * Keep the lower half, duplicate frequencies and ambiguous corners
++		 * at stock. A candidate moves down just one nonzero ARC index.
++		 * Across a plateau, lower the slower OPP first so every prefix
++		 * remains monotone, even if the plateau crosses the protected band.
++		 */
++		if (i > n / 2 && idx > 1 && idx > floor_idx &&
++		    stock[i].freq > stock[i - 1].freq &&
++		    (i + 1 == n || stock[i + 1].freq > stock[i].freq) &&
++		    (idx + 1 == gfx->num || gfx->val[idx + 1] > gfx->val[idx]) &&
++		    gfx->val[idx - 1] < gfx->val[idx] &&
++		    gfx->val[idx - 2] < gfx->val[idx - 1]) {
++			lower[i] = ARC_VOTE_SET(idx - 1, sec, gfx->val[idx - 1]);
++			available++;
++			floor_idx = idx - 1;
++		} else {
++			floor_idx = idx;
++		}
++	}
++
++	/* Each successive prefix adds at least one real change, including the last. */
++	max_step = min_t(u32, available, GEN8_UV_MAX_STEP);
++	for (step = 1; step <= max_step; step++) {
++		struct opp_gx_desc *target = uv->steps[step - 1];
++		u32 remaining = available * step / max_step;
++
++		memcpy(target, stock, n * sizeof(*stock));
++		for (i = 1; i < n && remaining; i++) {
++			if (!lower[i])
++				continue;
++
++			target[i].vote = lower[i];
++			remaining--;
++		}
++	}
++
++	uv->max_step = max_step;
++}
++
+ /*
+  * setup_gx_arc_votes - Build the gpu dcvs voting table
+  * @hfi: Pointer to hfi device
+@@ -172,6 +274,8 @@
+ 	table->gx_votes[0].freq = 0;
+ 	table->gx_votes[0].vote = 0;
+ 	table->gx_votes[0].dep_vote = 0xFFFFFFFF;
++
++	gen8_uv_init(adreno_dev, pri_rail, gmxc_rail ? gmxc_rail : sec_rail);
+ 
+ 	return ret;
+ }
+diff --git a/vendor/qcom/opensource/graphics-kernel/adreno_sysfs.c b/vendor/qcom/opensource/graphics-kernel/adreno_sysfs.c
+--- a/vendor/qcom/opensource/graphics-kernel/adreno_sysfs.c
++++ b/vendor/qcom/opensource/graphics-kernel/adreno_sysfs.c
+@@ -4,7 +4,9 @@
+  * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+  */
+ 
++#include <linux/capability.h>
++#include <linux/cred.h>
+ #include <linux/sysfs.h>
+ #include <linux/version.h>
+ #if (KERNEL_VERSION(6, 3, 0) <= LINUX_VERSION_CODE)
+ #include <linux/firmware/qcom/qcom_scm.h>
+@@ -13,7 +15,8 @@
+ #endif
+ 
+ #include "adreno.h"
++#include "adreno_gen8.h"
+ #include "adreno_sysfs.h"
+ #include "adreno_trace.h"
+ #include "kgsl_sysfs.h"
+ 
+@@ -679,9 +682,210 @@
+ static ADRENO_SYSFS_U32(dcvs_tuning_mingap);
+ static ADRENO_SYSFS_U32(dcvs_tuning_penalty);
+ static ADRENO_SYSFS_U32(dcvs_tuning_numbusy);
+ static ADRENO_SYSFS_RO_U32(dcvs_mode);
+ 
++/* Called with device->mutex held. Never cast another generation to Gen8. */
++static struct gen8_gmu_device *bushi_uv_gmu(struct kgsl_device *device)
++{
++	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
++	struct gen8_gmu_device *gmu;
++
++	if (ADRENO_GPU_DEVICE(adreno_dev) != &adreno_gen8_hwsched_gpudev.base ||
++	    !device->host_based_dcvs)
++		return NULL;
++
++	gmu = to_gen8_gmu(adreno_dev);
++	if (!gmu->uv.max_step || gmu->uv.max_step > GEN8_UV_MAX_STEP ||
++	    !test_bit(GMU_PRIV_FIRST_BOOT_DONE, &gmu->flags))
++		return NULL;
++
++	return gmu;
++}
++
++static ssize_t bushi_gpu_uv_show(struct device *dev,
++		struct device_attribute *attr, char *buf)
++{
++	struct kgsl_device *device = dev_get_drvdata(dev);
++	struct gen8_gmu_device *gmu;
++	const struct opp_gx_desc *stock, *target;
++	struct gen8_gpu_uv *uv;
++	u32 requested, pending, i;
++	int state, len;
++
++	kgsl_mutex_lock(&device->mutex);
++	gmu = bushi_uv_gmu(device);
++	if (!gmu) {
++		len = sysfs_emit(buf, "supported=0 active=0 requested=0 max_step=0 pending=0 rollbacks=0\n");
++		goto out;
++	}
++
++	/* Snapshot the IRQ latch once for both the header and the requested table. */
++	uv = &gmu->uv;
++	state = atomic_read(&uv->state);
++	requested = state > 0 ? state : 0;
++	pending = state < 0 || requested != uv->active;
++	len = sysfs_emit(buf, "supported=1 active=%u requested=%u max_step=%u pending=%u rollbacks=%u\n",
++			uv->active, requested, uv->max_step, pending,
++			uv->rollbacks + (state == GEN8_UV_RECOVERY));
++
++	/* GPU_PERF frequencies are in kHz. Entry zero is the power-off sentinel. */
++	stock = gmu->dcvs_table.gx_votes;
++	target = gen8_uv_votes(gmu, requested);
++	for (i = 1; i < gmu->dcvs_table.gpu_level_num; i++) {
++		u32 orig = FIELD_GET(GENMASK(7, 0), stock[i].vote);
++		u32 idx = FIELD_GET(GENMASK(7, 0), target[i].vote);
++
++		len += sysfs_emit_at(buf, len, "lvl@%u stock=%u target=%u\n",
++				stock[i].freq, orig, idx);
++	}
++out:
++	kgsl_mutex_unlock(&device->mutex);
++	return len;
++}
++
++/*
++ * Manual requests use the same drain/suspend sequence as adreno_power_cycle.
++ * Resume only reopens the scheduler. Take a balanced active reference to
++ * actually start the GMU and receive GPU_PERF before returning to userspace.
++ * The caller holds device->mutex. The drain can temporarily drop it.
++ */
++static int bushi_uv_apply(struct adreno_device *adreno_dev,
++		struct gen8_gmu_device *gmu, int state, int next, u32 step)
++{
++	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
++	const struct adreno_power_ops *ops = ADRENO_POWER_OPS(adreno_dev);
++	struct gen8_gpu_uv *uv = &gmu->uv;
++	int ret = -EBUSY;
++
++	if (test_bit(GMU_PRIV_PM_SUSPEND, &gmu->flags) ||
++	    test_bit(GMU_DISABLE_SLUMBER, &device->gmu_core.flags) ||
++	    (device->state != KGSL_STATE_ACTIVE && device->state != KGSL_STATE_SLUMBER) ||
++	    device->requested_state != KGSL_STATE_NONE || !completion_done(&device->halt_gate) ||
++	    adreno_gpu_halt(adreno_dev) || adreno_gpu_fault(adreno_dev) || device->gmu_fault ||
++	    (step && (uv->rollbacks || gen8_uv_pending(uv))))
++		return -EBUSY;
++
++	WRITE_ONCE(uv->switching, true);
++	if (test_bit(GMU_PRIV_GPU_STARTED, &gmu->flags)) {
++		ret = ops->pm_suspend(adreno_dev);
++		if (ret) {
++			if (device->requested_state == KGSL_STATE_SUSPEND &&
++			    !test_bit(GMU_PRIV_PM_SUSPEND, &gmu->flags))
++				kgsl_pwrctrl_request_state(device, KGSL_STATE_NONE);
++			goto out;
++		}
++		ops->pm_resume(adreno_dev);
++	}
++
++	/* No new submissions can reach the powered-off GPU under the mutex. */
++	ret = -EBUSY;
++	if (test_bit(GMU_PRIV_GPU_STARTED, &gmu->flags) ||
++	    test_bit(GMU_PRIV_PM_SUSPEND, &gmu->flags) || atomic_read(&device->active_cnt) ||
++	    adreno_gpu_halt(adreno_dev) || adreno_gpu_fault(adreno_dev) || device->gmu_fault ||
++	    (step && uv->rollbacks) || atomic_cmpxchg(&uv->state, state, next) != state)
++		goto out;
++
++	gmu_core_mark_for_coldboot(device);
++	ret = adreno_active_count_get(adreno_dev);
++	if (!ret) {
++		adreno_active_count_put(adreno_dev);
++		if (uv->active != step || atomic_read(&uv->state) != step ||
++		    adreno_gpu_fault(adreno_dev) || device->gmu_fault)
++			ret = -EIO;
++	}
++	if (ret)
++		gen8_uv_rollback(gmu);
++out:
++	WRITE_ONCE(uv->switching, false);
++	return ret;
++}
++
++static ssize_t bushi_gpu_uv_store(struct device *dev, struct device_attribute *attr,
++		const char *buf, size_t count);
++static DEVICE_ATTR(bushi_gpu_uv_apply, 0200, NULL, bushi_gpu_uv_store);
++
++static ssize_t bushi_gpu_uv_store(struct device *dev, struct device_attribute *attr,
++		const char *buf, size_t count)
++{
++	struct kgsl_device *device = dev_get_drvdata(dev);
++	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
++	struct gen8_gmu_device *gmu;
++	struct gen8_gpu_uv *uv;
++	int state, next, step;
++	ssize_t ret = count;
++	bool immediate = attr == &dev_attr_bushi_gpu_uv_apply;
++
++	if (!uid_eq(current_euid(), GLOBAL_ROOT_UID) || !capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	if (memchr(buf, '\0', count))
++		return -EINVAL;
++	if (sysfs_streq(buf, "reset"))
++		step = 0;
++	else if ((count == 6 || (count == 7 && buf[6] == '\n')) &&
++		 !memcmp(buf, "step ", 5) && buf[5] >= '1' && buf[5] <= '0' + GEN8_UV_MAX_STEP)
++		step = buf[5] - '0';
++	else
++		return -EINVAL;
++
++	kgsl_mutex_lock(&device->mutex);
++	gmu = bushi_uv_gmu(device);
++	if (!gmu) {
++		ret = -EOPNOTSUPP;
++		goto out;
++	}
++
++	uv = &gmu->uv;
++	if (uv->switching) {
++		ret = -EBUSY;
++		goto out;
++	}
++	if ((u32)step > uv->max_step) {
++		ret = -ERANGE;
++		goto out;
++	}
++
++	state = atomic_read(&uv->state);
++	if (step && (state == GEN8_UV_RECOVERY || state == GEN8_UV_RESET ||
++	    test_bit(GMU_PRIV_PM_SUSPEND, &gmu->flags) || adreno_gpu_halt(adreno_dev) ||
++	    adreno_gpu_fault(adreno_dev) || device->gmu_fault)) {
++		ret = -EBUSY;
++		goto out;
++	}
++
++	/* A reset is idempotent and cannot cancel a fault-triggered restore. */
++	if (state == GEN8_UV_RECOVERY) {
++		if (immediate)
++			ret = -EBUSY;
++		goto out;
++	}
++	next = step ? step : (uv->active ? GEN8_UV_RESET : GEN8_UV_STOCK);
++	if (next == state && (!immediate || !gen8_uv_pending(uv)))
++		goto out;
++
++	if (immediate) {
++		int err = bushi_uv_apply(adreno_dev, gmu, state, next, step);
++
++		if (err)
++			ret = err;
++		goto out;
++	}
++
++	if (atomic_cmpxchg(&uv->state, state, next) != state) {
++		ret = -EBUSY;
++		goto out;
++	}
++
++	/* Do not wake a suspended GPU or send a table under running jobs. */
++	gmu_core_mark_for_coldboot(device);
++out:
++	kgsl_mutex_unlock(&device->mutex);
++	return ret;
++}
++static DEVICE_ATTR(bushi_gpu_uv, 0600, bushi_gpu_uv_show, bushi_gpu_uv_store);
++
+ static const struct attribute *_attr_list[] = {
++	&dev_attr_bushi_gpu_uv.attr,
++	&dev_attr_bushi_gpu_uv_apply.attr,
+ 	&adreno_attr_ft_policy.attr.attr,
+ 	&adreno_attr_ft_pagefault_policy.attr.attr,
+ 	&adreno_attr_rt_bus_hint.attr.attr,
 diff --git a/vendor/qcom/opensource/graphics-kernel/governor_gpubw_mon.c b/vendor/qcom/opensource/graphics-kernel/governor_gpubw_mon.c
 index 88fc1c7..5b0efdc 100644
 --- a/vendor/qcom/opensource/graphics-kernel/governor_gpubw_mon.c

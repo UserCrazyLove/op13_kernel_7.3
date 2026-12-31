@@ -33,7 +33,7 @@ videocc-tuna
 # tuna's TCSR clocks (the OnePlus 13 uses tcsrcc-sun); the OnePlus 13's source does not build on
 # 6.18 (TCSR_PCIE_1_CLKREF_EN undefined)
 tcsrcc-tuna
-# GKI modules for hardware the phone does not have: kheaders, MACsec, CAN, 6LoWPAN, IEEE 802.15.4
+# Omit unused kheaders, MACsec and CAN modules.
 kheaders
 macsec
 can_dev
@@ -43,18 +43,8 @@ can
 can_raw
 can_bcm
 can_gw
-6lowpan
-nhc_dest
-nhc_fragment
-nhc_hop
-nhc_ipv6
-nhc_mobility
-nhc_routing
-nhc_udp
-ieee802154_6lowpan
-ieee802154
-ieee802154_socket
-mac802154
+# Keep the signed 6LoWPAN, NHC and IEEE 802.15.4 modules. ColorOS requests
+# them from system_dlkm after switch_root, when only stock binaries remain.
 # OnePlus' memory-leak debugging module (left out of the image already, build_bootimg.sh): the
 # OnePlus 13's does not build on 6.18, the OnePlus 15's carries 6.12's slab structures
 oplus_bsp_memleak_detect

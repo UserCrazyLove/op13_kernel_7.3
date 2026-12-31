@@ -7,6 +7,42 @@ variant=${VARIANT:-test2}
 C=$K/src/$([[ $variant == release ]] && echo common-test4-mc || ([[ $variant == test4 || $variant == test4b ]] && echo common-test4 || echo common))
 O=$K/out/gki-7311-$variant
 export KBUILD_KCONFIG="$O/Kconfig.pjz110"
+. "$K/scripts/build_mode_7311.sh"
+export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib LC_ALL=C.UTF-8
+unset KBUILD_MODPOST_WARN KBUILD_MODPOST_NOFINAL KBUILD_EXTRA_SYMBOLS
+
+# stage_vendor supplies a fresh, pinned OP13 source tree. These modules
+# import GKI symbols only. Keep flattened SoC headers out of their ABI.
+if [[ ${1:-} == --oplus ]]; then
+    extra=$(realpath "${2:?missing Oplus stage}")
+    op13_require_kernel
+    op13_require_stage "$(dirname "$extra")/logs"
+    test -s "$extra/src/Kbuild"
+    mkdir -p "$extra/obj"
+    for option in IPV6 NETFILTER_INGRESS ANDROID_VENDOR_HOOKS TRACEPOINTS PROC_FS ANDROID_BINDER_IPC_RUST CPU_FREQ_TIMES; do
+        grep -qx "CONFIG_$option=y" "$O/.config" || {
+            echo "Oplus vendor modules need CONFIG_$option=y" >&2
+            exit 1
+        }
+    done
+
+    modules=(oplus_network_vnet oplus_bsp_waker_identify oplus_bsp_midas)
+    for hook in cpufreq_acct_update_power op13_binder_transaction op13_binder_new_ref op13_binder_del_ref; do
+        grep -Fq $'\t'"__tracepoint_android_vh_$hook"$'\tvmlinux\t' "$O/Module.symvers" || {
+            echo "oplus_bsp_midas needs GKI hook android_vh_$hook" >&2
+            exit 1
+        }
+    done
+    make -j"${JOBS:-9}" -C "$C" O="$O" M="$extra/src" MO="$extra/obj" \
+        ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION= KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__ \
+        modules
+    for name in "${modules[@]}"; do
+        test -s "$extra/obj/$name.ko"
+        printf '%s.ko\n' "$name"
+    done > "$extra/oplus.list"
+    exit 0
+fi
 
 T=$(realpath "${VENDOR_SRC:-$K/../port/vendor}")
 MEDIA_WORK=$(realpath "${MEDIA_WORK:?set MEDIA_WORK to verified test2 media work dir}")
@@ -17,10 +53,12 @@ OUT=${VENDOR_OUT:-$K/out/vendor-dev}
 L=${VENDOR_LOG:-$OUT/logs}
 OBJ=$OUT/obj
 mkdir -p "$L" "$OBJ"
-
-export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib LC_ALL=C.UTF-8
-unset KBUILD_MODPOST_WARN KBUILD_MODPOST_NOFINAL KBUILD_EXTRA_SYMBOLS
+if [[ ${VARIANT:-} == release || ${VARIANT:-} == test4 || ${VARIANT:-} == test4b ]]; then
+    op13_require_kernel
+    op13_require_stage "$SOC_WORK"
+    op13_require_stage "$MEDIA_WORK/logs"
+    op13_gki_identity > "$L/op13-gki.id"
+fi
 
 # Base Module.symvers: SoC + all 15 Media subprojects
 SYMS="$S/Module.symvers"

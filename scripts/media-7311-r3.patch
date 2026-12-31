@@ -392,7 +392,27 @@ diff --git a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hwsched_hfi.c b/
 index d722658..d9c9cf1 100644
 --- a/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hwsched_hfi.c
 +++ b/vendor/qcom/opensource/graphics-kernel/adreno_gen8_hwsched_hfi.c
-@@ -2128,6 +2128,9 @@ void gen8_hwsched_hfi_get_dcvs_tuning_attrs(struct adreno_device *adreno_dev,
+@@ -2069,6 +2069,9 @@ int gen8_hwsched_set_gmu_based_dcvs_value(struct adreno_device *adreno_dev, u32
+ {
+ 	int ret;
+ 
++	if (KGSL_DEVICE(adreno_dev)->host_based_dcvs)
++		return 0;
++
+ 	ret = gen8_hwsched_hfi_set_value(adreno_dev, type, subtype, val);
+ 
+ 	if (ret)
+@@ -2086,6 +2089,9 @@ void gen8_hwsched_set_tuning_attrs(struct adreno_device *adreno_dev, u32 type,
+ 	int ret;
+ 	u32 data = GPU_DCVS_TUNING_INVALID_VALUE;
+ 
++	if (KGSL_DEVICE(adreno_dev)->host_based_dcvs)
++		return;
++
+ 	ret = gen8_hwsched_hfi_set_tunables(adreno_dev, type, subtype, val, &data);
+ 
+ 	if (ret) {
+@@ -2128,6 +2134,9 @@ void gen8_hwsched_hfi_get_dcvs_tuning_attrs(struct adreno_device *adreno_dev,
  	u32 hdr_size_in_dwords = 2;
  	int ret;
  

@@ -17,6 +17,10 @@ fail_hans() {
 for dir in "$@"; do
     [[ -d "$dir" ]] || fail_hans "missing stage $dir"
 done
+. "$ROOT/scripts/build_mode_7311.sh"
+op13_require_kernel
+op13_require_stage "$2"
+op13_require_stage "$5/logs"
 K=$(realpath "$1")
 [[ ! -e "$K/$NAME.ko" && ! -e "$K/${NAME//_/-}.ko" ]] || fail_hans "duplicate $NAME"
 [[ -s "$C/include/linux/op13_hans.h" && -s "$C/drivers/android/binder/op13_hans.c" ]] ||

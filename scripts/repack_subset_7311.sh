@@ -2,7 +2,7 @@
 set -euo pipefail
 NAME=${1:?supply subset name, e.g. core2}
 [[ $NAME =~ ^[[:alnum:]_-]+$ ]] || exit 2
-cd /home/bushi/kernel/build-7.3.11/kernel
+cd "$(dirname "$0")/.."
 ROOT=$PWD
 C=$ROOT/src/common-test4
 O=$ROOT/out/gki-7311-test4b
@@ -15,9 +15,25 @@ if [[ ${OP13_NOMOUNT:-0} == 1 && ${OP13_KSU:-0} != 1 ]]; then
 fi
 exec 8>"$O/.buildlock"
 flock -n 8 || { echo "GKI build in progress" >&2; exit 1; }
+. "$ROOT/scripts/build_mode_7311.sh"
+op13_require_kernel
+op13_require_stage "$B"
+# A subset may change the load order but cannot import modules from a
+# different boot image, even if the kernel release string is identical.
+if [[ -s $B/op13-gki.id ]]; then
+    for module in "$RD/lib/modules/"*.ko; do
+        cmp -s "$module" "$B/stage/rd/lib/modules/${module##*/}" || {
+            echo "Recreate $NAME from the current boot stage: $module differs" >&2
+            exit 1
+        }
+    done
+fi
+op13_hold_fs_log "$RD/lib/modules"
 # Pin the ABI of the completed Image + modules build before relinking.
 cp "$O/Module.symvers" "$B/Module.symvers.$NAME.before"
-python3 -I scripts/k618_stage_crc.py "$B/Module.symvers.$NAME.before" "$RD/lib/modules"
+crc_args=()
+if [[ $OP13_FULL_LTO == 1 ]]; then crc_args+=(--strict); fi
+python3 -I scripts/k618_stage_crc.py "${crc_args[@]}" "$B/Module.symvers.$NAME.before" "$RD/lib/modules"
 rm -f "$B/rd-$NAME.cpio.lz4" "$B/boot-$NAME.img"
 
 export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -26,6 +42,7 @@ export KBUILD_KCONFIG="$O/Kconfig.pjz110"
 export KBUILD_BUILD_HOST=build-host KBUILD_BUILD_USER=build-user KBUILD_BUILD_VERSION=1
 export KBUILD_BUILD_TIMESTAMP="$(git -C "$ROOT/src/common" show -s --format=%cD stable-tip)"
 KMAKE=(make -C "$C" O="$O" ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION= KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__)
+op13_prepare_gki_make relink
 
 (cd "$RD" && find . -print0 | LC_ALL=C sort -z | cpio --null -H newc -o --owner=0:0 2>/dev/null) > "$B/initramfs-$NAME.cpio"
 ls -lh "$B/initramfs-$NAME.cpio"
@@ -66,6 +83,9 @@ trap restore_cfg EXIT
     -e RD_ZSTD -e INITRAMFS_COMPRESSION_ZSTD \
     --set-str CMDLINE "$GKI_CMDLINE"
 "${KMAKE[@]}" olddefconfig > /dev/null
+op13_require_mode "$O/.config"
+op13_require_stage "$B"
+if grep -Fxq CONFIG_AUTOFDO_CLANG=y "$O/.config"; then sha256sum -c "$O/autofdo.sha256"; fi
 if [[ ${OP13_KSU:-0} == 1 ]]; then
     grep -qx 'CONFIG_KSU=y' "$O/.config"
     for opt in DEBUG DISABLE_MANAGER DISABLE_POLICY; do
@@ -75,9 +95,10 @@ if [[ ${OP13_KSU:-0} == 1 ]]; then
         grep -qx 'CONFIG_NOMOUNT=y' "$O/.config"
     fi
     cp "$O/.config" "$B/config-$NAME"
-    "${KMAKE[@]}" -j10 security/selinux/ > "$B/selinux-$NAME.log" 2>&1
+    "${GKI_MAKE[@]}" -j10 security/selinux/ > "$B/selinux-$NAME.log" 2>&1
 fi
-"${KMAKE[@]}" -j10 Image > "$B/relink-$NAME.log" 2>&1 || { tail -30 "$B/relink-$NAME.log"; exit 1; }
+"${GKI_MAKE[@]}" -j10 Image > "$B/relink-$NAME.log" 2>&1 || { tail -30 "$B/relink-$NAME.log"; exit 1; }
+op13_require_kernel
 cmp -s <(awk -F'\t' '$3 == "vmlinux"' "$B/Module.symvers.$NAME.before" | sort) <(sort "$O/vmlinux.symvers")
 
 if [[ ${OP13_KSU:-0} == 1 ]]; then
@@ -91,7 +112,7 @@ fi
 
 RAMOOPS_ADDR=0xdffdbf000
 RAMOOPS="op13_ramoops=0x240000@${RAMOOPS_ADDR} ramoops.mem_address=${RAMOOPS_ADDR} ramoops.mem_size=0x240000 ramoops.console_size=0x40000 ramoops.pmsg_size=0x200000 ramoops.record_size=0 ramoops.ftrace_size=0 ramoops.mem_type=0 ramoops.ecc=0 loglevel=7 ramoops.console_pin=${OP13_PIN:-98304}${OP13_START:+ ramoops.console_start=$OP13_START}"
-BASE="printk.devkmsg=on log_buf_len=16M sysctl.kernel.panic_on_oops=0 panic=5 android_arch_task_struct_size=512 sched_proxy_exec=0 erofs.reserved_pages=64 restrict_cma_redirect=false sysctl.kernel.sched_util_clamp_min_rt_default=0 fw_devlink=on $RAMOOPS"
+BASE="log_buf_len=16M sysctl.kernel.panic_on_oops=0 panic=5 android_arch_task_struct_size=512 sched_proxy_exec=0 erofs.reserved_pages=64 restrict_cma_redirect=false sysctl.kernel.sched_util_clamp_min_rt_default=0 fw_devlink=on $RAMOOPS"
 CMDLINE="${OP13_AUDIO_DIAG:+op13_audio_diag=$OP13_AUDIO_DIAG }${OP13_REBOOT:+reboot=$OP13_REBOOT }op13_deadline=60 op13_hold_reboot=${OP13_HOLD:-1} op13_modload_tolerate=1 driver_async_probe=synaptics_tcm_spi,synaptics_tcm_hbp oplus_bsp_synaptics_tcm2.async_probe=1 msm_drm.k618_bl_level=1433 $BASE panic=0"
 
 python3 "$ROOT/tools/mkbootimg/mkbootimg.py" --header_version 4 --kernel "$O/arch/arm64/boot/Image" \

@@ -99,7 +99,7 @@ diff --git a/mm/memcomp.c b/mm/memcomp.c
 +	/* An early crypto notification must not preempt the boot choice. */
 +	now = jiffies;
 +	if (select->boot_pending && time_before(now, select->deadline)) {
-+		queue_delayed_work(system_unbound_wq, &select->work,
++		queue_delayed_work(system_dfl_wq, &select->work,
 +				   select->deadline - now);
 +		goto out;
 +	}
@@ -109,7 +109,7 @@ diff --git a/mm/memcomp.c b/mm/memcomp.c
 +		now = jiffies;
  		if (time_before(now, select->deadline)) {
  			/* Not mod_: a registration may have asked for sooner. */
- 			queue_delayed_work(system_unbound_wq, &select->work,
+ 			queue_delayed_work(system_dfl_wq, &select->work,
 @@ -3493,13 +3509,17 @@ static int __init memcomp_init(void)
  	BUILD_BUG_ON(MAX_NUMNODES > U16_MAX);
  	BUILD_BUG_ON(MEMCOMP_MAX_COMP_CTXS > BITS_PER_LONG);
@@ -128,7 +128,7 @@ diff --git a/mm/memcomp.c b/mm/memcomp.c
 -	/* A compressor that is already there is set up before this returns. */
 -	memcomp_select_worker(&memcomp_select.work.work);
 +		pr_warn("crypto notifier unavailable: %d, using timed selection\n", ret);
-+	queue_delayed_work(system_unbound_wq, &memcomp_select.work, 0);
++	queue_delayed_work(system_dfl_wq, &memcomp_select.work, 0);
  	return 0;
  }
  late_initcall(memcomp_init);
@@ -179,7 +179,7 @@ diff --git a/mm/memcomp.c b/mm/memcomp.c
 +	strscpy(select->compressor, name, sizeof(memcomp_compressor));
 +	select->boot_pending = false;
 +	select->deadline = jiffies + MEMCOMP_COMPRESSOR_WAIT;
-+	mod_delayed_work(system_unbound_wq, &select->work, 0);
++	mod_delayed_work(system_dfl_wq, &select->work, 0);
 +	mutex_unlock(&memcomp_select_lock);
 +	return count;
 +}

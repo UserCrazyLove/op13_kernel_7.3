@@ -61,8 +61,71 @@ PATCH_VBMETA_FLAG=auto;
 
 . tools/ak3-core.sh;
 
-soc=\$(getprop ro.soc.model 2>/dev/null);
+# Built-in do.devicecheck only inspects 4 props; verify OnePlus 13 across optional
+# product props and mounted prop files (for Recovery), failing closed if unknown.
+PROP_FILES="/odm/etc/build.prop /odm/build.prop /vendor/odm/etc/build.prop /vendor/build.prop /vendor/default.prop /product/etc/build.prop /product/build.prop /system_ext/etc/build.prop /system_ext/build.prop /system/build.prop /system_root/system/build.prop /system_root/default.prop /default.prop /prop.default";
+PRODUCT_PROPS="ro.product.device ro.build.product ro.product.vendor.device ro.vendor.product.device ro.product.odm.device ro.product.system.device ro.product.system_ext.device ro.product.product.device ro.product.bootimage.device ro.product.model ro.product.vendor.model ro.vendor.product.model ro.product.odm.model ro.product.system.model ro.product.system_ext.model ro.product.product.model ro.product.bootimage.model ro.product.name ro.product.vendor.name ro.vendor.product.name ro.product.odm.name ro.product.system.name ro.product.system_ext.name ro.product.product.name ro.product.bootimage.name";
+
+is_op13_id() {
+    case "\$1" in
+        OP5D0DL1|CPH2653|CPH2655|CPH2649|PJZ110) return 0 ;;
+        *) return 1 ;;
+    esac;
+}
+
+soc=\$(getprop ro.soc.model 2>/dev/null | tr -d '\r');
+if [ -z "\$soc" ]; then
+    for pf in \$PROP_FILES; do
+        [ -f "\$pf" ] && [ -r "\$pf" ] || continue;
+        soc=\$(file_getprop "\$pf" ro.soc.model 2>/dev/null | tr -d '\r');
+        [ -n "\$soc" ] && break;
+    done;
+fi;
 [ -z "\$soc" ] || [ "\$soc" = SM8750 ] || abort "This kernel is for the OnePlus 13 (SM8750), not \$soc. Aborting...";
+
+matched_prop="";
+matched_val="";
+seen_props="";
+seen_count=0;
+for prop in \$PRODUCT_PROPS; do
+    val=\$(getprop "\$prop" 2>/dev/null | tr -d '\r');
+    [ -n "\$val" ] || continue;
+    if is_op13_id "\$val"; then
+        matched_prop="\$prop";
+        matched_val="\$val";
+        break;
+    fi;
+    if [ "\$seen_count" -lt 4 ]; then
+        seen_props="\${seen_props:+\$seen_props, }\$prop=\$val";
+        seen_count=\$((seen_count + 1));
+    fi;
+done;
+if [ -z "\$matched_val" ]; then
+    for pf in \$PROP_FILES; do
+        [ -f "\$pf" ] && [ -r "\$pf" ] || continue;
+        for prop in \$PRODUCT_PROPS; do
+            val=\$(file_getprop "\$pf" "\$prop" 2>/dev/null | tr -d '\r');
+            [ -n "\$val" ] || continue;
+            if is_op13_id "\$val"; then
+                matched_prop="\$prop@\$pf";
+                matched_val="\$val";
+                break 2;
+            fi;
+            if [ "\$seen_count" -lt 4 ]; then
+                seen_props="\${seen_props:+\$seen_props, }\$prop=\$val";
+                seen_count=\$((seen_count + 1));
+            fi;
+        done;
+    done;
+fi;
+if [ -z "\$matched_val" ]; then
+    if [ -n "\$seen_props" ]; then
+        abort "Unsupported device (\$seen_props). This kernel is for OnePlus 13 (OP5D0DL1/CPH2653/CPH2655/CPH2649/PJZ110). Aborting...";
+    else
+        abort "Unable to identify device (missing product properties). This kernel is for OnePlus 13 (OP5D0DL1/CPH2653/CPH2655/CPH2649/PJZ110). Aborting...";
+    fi;
+fi;
+ui_print "Verified OnePlus 13: \$matched_val (\$matched_prop)";
 
 split_boot;
 if ! grep -qE 'Linux version (6\.18|7\.3)\.' \$BOOTIMG 2>/dev/null; then

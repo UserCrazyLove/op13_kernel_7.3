@@ -1,19 +1,48 @@
-diff --git a/kernel/module/main.c b/kernel/module/main.c
+--- a/kernel/module/Makefile
++++ b/kernel/module/Makefile
+@@ -6,6 +6,9 @@
+ # These are called from save_stack_trace() on slub debug path,
+ # and produce insane amounts of uninteresting coverage.
+ KCOV_INSTRUMENT_main.o := n
++ifeq ($(OP13_BUILTIN_NAMES),y)
++CFLAGS_main.o += -DOP13_BUILTIN_NAMES
++endif
+ 
+ obj-y += main.o
+ obj-y += strict_rwx.o
 --- a/kernel/module/main.c
 +++ b/kernel/module/main.c
-@@ -17,6 +17,8 @@
- #include <linux/kallsyms.h>
- #include <linux/buildid.h>
- #include <linux/fs.h>
-+#include <linux/file.h>
-+#include <linux/mm.h>
- #include <linux/kernel.h>
- #include <linux/kernel_read_file.h>
- #include <linux/kstrtox.h>
-@@ -3442,6 +3444,31 @@ static int unknown_module_param_cb(char *param, char *val, const char *modname,
+@@ -2149,6 +2149,8 @@
  	return 0;
  }
  
++static bool op13_existing_provider(const char *name);
++
+ /**
+  * elf_validity_cache_index_mod() - Validates and caches this_module section
+  * @info: Load info to cache this_module on.
+@@ -2200,6 +2202,9 @@
+ 	}
+ 
+ 	if (shdr->sh_size != sizeof(struct module)) {
++		/* Only the validated .modinfo name is usable with a foreign layout. */
++		if (op13_existing_provider(info->name))
++			return -EEXIST;
+ 		pr_err("module %s: .gnu.linkonce.this_module section size must match the kernel's built struct module size at run time\n",
+ 		       info->name ?: "(missing .modinfo section or name field)");
+ 		return -ENOEXEC;
+@@ -3437,6 +3442,73 @@
+ 	return 0;
+ }
+ 
++/*
++ * ColorOS requests its own modules again after switch_root. A provider
++ * already in the running kernel is a duplicate, never a reason to accept
++ * the incoming image or turn an unrelated error into success.
++ */
++static bool op13_modload_tolerate;
++core_param(op13_modload_tolerate, op13_modload_tolerate, bool, 0444);
++
 +/*
 + * Built-ins with a registered /sys/module entry occupy the same name
 + * checked by mod_sysfs_init(), but are absent from the modules list.
@@ -39,65 +68,56 @@ diff --git a/kernel/module/main.c b/kernel/module/main.c
 +#endif
 +}
 +
++static bool op13_existing_provider(const char *name)
++{
++#ifdef OP13_BUILTIN_NAMES
++	/* Built-ins without parameters may have no entry in module_kset. */
++	static const char * const builtin[] = {
++#include <generated/op13_builtin_names.h>
++	};
++	unsigned int i;
++#endif
++	struct module *mod;
++	bool live;
++
++	if (!op13_modload_tolerate || !name || !*name || blacklisted(name))
++		return false;
++
++	/* Old name of the same Oplus sleep monitor, see device/op13/no-source.txt. */
++	if (!strcmp(name, "oplus_ss_sleep_monitor"))
++		name = "oplus_subsys_sleep_monitor";
++	if (IS_ENABLED(CONFIG_USB_XHCI_SIDEBAND) && !strcmp(name, "xhci_sideband"))
++		name = "xhci_hcd";
++#ifdef OP13_BUILTIN_NAMES
++	for (i = 0; i < ARRAY_SIZE(builtin); i++)
++		if (!strcmp(name, builtin[i]))
++			return true;
++#endif
++	if (module_builtin_registered(name))
++		return true;
++	mutex_lock(&module_mutex);
++	mod = find_module(name);
++	live = mod && mod->state == MODULE_STATE_LIVE;
++	mutex_unlock(&module_mutex);
++	return live;
++}
++
  /* Module within temporary copy, this doesn't do any allocation  */
  static int early_mod_check(struct load_info *info, int flags)
  {
-@@ -3456,6 +3483,19 @@ static int early_mod_check(struct load_info *info, int flags)
+@@ -3451,6 +3523,15 @@
  		return -EPERM;
  	}
  
-+	/*
-+	 * Reject second-stage duplicates after signature, ELF and blacklist
-+	 * checks. Keep the patient wait and the later checks against mod->name
-+	 * since another load may win while this image is being validated.
-+	 */
++	/* Preserve the wait for an in-flight load and the late race check. */
 +	mutex_lock(&module_mutex);
 +	err = module_patient_check_exists(info->name, FAIL_DUP_MOD_BECOMING);
 +	mutex_unlock(&module_mutex);
 +	if (err)
 +		return err;
-+	if (module_builtin_registered(info->name))
++	if (op13_existing_provider(info->name))
 +		return -EEXIST;
 +
  	err = rewrite_section_headers(info, flags);
  	if (err)
  		return err;
-@@ -3701,15 +3741,38 @@ static int load_module(struct load_info *info, const char __user *uargs,
- static bool op13_modload_tolerate;
- core_param(op13_modload_tolerate, op13_modload_tolerate, bool, 0644);
- 
-+/*
-+ * Keep stock bring-up tolerance. Only the ramdisk batch helper needs
-+ * strict results here, after finit_module callers share the load result.
-+ * This path check cannot grant permission or change what gets loaded.
-+ */
-+static bool op13_is_batch_helper(void)
-+{
-+	static const char helper[] = "/k618_umh";
-+	struct file *exe __free(fput) = get_task_exe_file(current);
-+	char buf[sizeof(helper)];
-+	char *path;
-+
-+	if (!exe)
-+		return false;
-+	path = d_path(&exe->f_path, buf, sizeof(buf));
-+	return !IS_ERR(path) && !strcmp(path, helper);
-+}
-+
- static int op13_tolerate(int err, struct file *file)
- {
- 	if (err >= 0 || err == -EEXIST || !op13_modload_tolerate)
- 		return err;
-+	if (file && op13_is_batch_helper()) {
-+		if (err != -ENOEXEC)
-+			pr_err("op13: %pD did not load (%d), caller k618_umh\n", file, err);
-+		return err;
-+	}
- 	if (err == -ENOEXEC)
- 		return 0;
- 	if (file)
- 		pr_emerg("op13: %pD did not load (%d), answered as loaded\n", file, err);
- 	else
- 		pr_emerg("op13: init_module did not load (%d), answered as loaded\n", err);
- 	return 0;
- }

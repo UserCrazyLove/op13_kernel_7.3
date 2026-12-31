@@ -17,7 +17,13 @@ T=$(realpath "${MEDIA_SRC:-$K/../port/media}")
 V=$T/vendor/qcom/opensource
 S=$(realpath "${SOC_WORK:?select verified SoC work}/soc")
 L=${MEDIA_LOG:-$T/logs}
+. "$K/scripts/build_mode_7311.sh"
 mkdir -p "$L"
+if [[ ${VARIANT:-} == release || ${VARIANT:-} == test4 || ${VARIANT:-} == test4b ]]; then
+    op13_require_kernel
+    op13_require_stage "$SOC_WORK"
+    op13_gki_identity > "$L/op13-gki.id"
+fi
 : > "$L/dirs"
 test -s "$S/Module.symvers"
 export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

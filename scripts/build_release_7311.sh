@@ -14,6 +14,7 @@ B=$ROOT/out/boot-release
 T=$B/stage
 ST=$ROOT/device/op13/stock
 JOBS=${JOBS:-12}
+. "$ROOT/scripts/build_mode_7311.sh"
 
 export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export LC_ALL=C.UTF-8 RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib
@@ -27,6 +28,14 @@ test -d "$C" && test -f "$O/.config" || {
     exit 1
 }
 
+# The module builders and verifiers all use the same fixed release paths.
+# Never switch LTO modes in a populated output directory.
+exec 8>"$O/.buildlock"
+flock -n 8 || { echo "GKI build in progress" >&2; exit 1; }
+if [[ -e $O/include/config/auto.conf || -e $O/Module.symvers || -e $O/vmlinux.o ]]; then
+    op13_require_mode "$O/include/config/auto.conf"
+fi
+
 # Check the source pins before the expensive GKI build. SCHED_SRC may
 # reference a read-only source cache from EXP4.
 SCHED_SRC=$(realpath "${SCHED_SRC:-$ROOT/src}")
@@ -38,28 +47,24 @@ for repo in mods8750 msm8750 hmbird; do
         exit 1
     }
 done
-for patch in memcomp-select autofdo ptshare hans sched; do
+for patch in memcomp-select autofdo ptshare hans sched midas; do
     git -C "$C" apply --reverse --check "$ROOT/scripts/ack-7311-op13-$patch.patch" || {
         echo "build_release_7311: check the prepared GKI tree ($patch)" >&2
         exit 1
     }
 done
 
-# Keep the same sample profile for the first GKI link and final relink.
-# Do not pass the in-tree profile to external modules or helper builds.
-profile=$(realpath "${CLANG_AUTOFDO_PROFILE:-$ROOT/perf/kernel.afdo}")
-unset CLANG_AUTOFDO_PROFILE
-[[ -s "$profile" && "$profile" != *[[:space:]]* ]] || {
-    echo "build_release_7311: invalid AutoFDO profile path: $profile" >&2
-    exit 1
-}
-llvm-profdata show --sample "$profile" >/dev/null
-sha256sum "$profile" > "$O/autofdo.sha256"
-GKI_MAKE=("${KMAKE[@]}" "CLANG_AUTOFDO_PROFILE=$profile")
-
 check_release_config() {
+    op13_require_mode "$O/.config"
+    # Stock ACK excludes gendwarfksyms with LTO and Rust with LTO+BTF.
+    # HANS and the scheduler need Rust Binder. Never drop Binder, CRCs or
+    # BTF to work around an incompatible prepared kernel.
+    if [[ $OP13_FULL_LTO == 1 ]] && ! grep -Fxq CONFIG_ANDROID_BINDER_IPC_RUST=y "$O/.config"; then
+        echo 'Full LTO requires a prepared kernel supporting Rust Binder with MODVERSIONS and BTF under LTO. Stock 7.3.11 excludes this combination.' >&2
+        exit 1
+    fi
     for opt in PTSHARE PER_VMA_LOCK SPLIT_PTE_PTLOCKS AUTOFDO_CLANG SCHED_BORE \
-               SCHED_CLASS_EXT ANDROID_BINDER_IPC_RUST ANDROID_VENDOR_HOOKS \
+               SCHED_CLASS_EXT ANDROID_BINDER_IPC_RUST ANDROID_VENDOR_HOOKS CPU_FREQ_TIMES \
                ANDROID_VENDOR_OEM_DATA CGROUP_FREEZER CFS_BANDWIDTH NETFILTER IPV6 \
                MEMCOMP CRYPTO_LZ4 CRYPTO_LZ4HC CRYPTO_ZSTD \
                DEBUG_INFO_BTF_MODULES MODULE_SIG MODVERSIONS; do
@@ -83,40 +88,57 @@ GKI_STAGE=$ROOT/out/modules-7311-release
 GKI_CMDLINE=$(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$C/arch/arm64/configs/gki_defconfig")
 # Disable SLUB_DEBUG (never enabled at runtime) and MEM_ALLOC_PROFILING (off by default)
 # to remove slab debug and allocation-profiling overhead from hot paths (palazik a4e2a43e2976 / walunt236).
+# A rejected Kconfig choice can silently remove Rust and its dependents.
+# Keep the original seed intact when preparation fails.
+if [[ $OP13_FULL_LTO == 1 ]]; then
+    seed_config=$(<"$O/.config")
+    trap 'printf "%s\n" "$seed_config" > "$O/.config"' EXIT
+fi
 "$C/scripts/config" --file "$O/.config" \
+    "${OP13_LTO_CONFIG[@]}" \
     --set-str LOCALVERSION "-bushi.love" \
     -d LOCALVERSION_AUTO \
     -d ZRAM -d ZSWAP \
     -e MEMCOMP --set-str MEMCOMP_DEFAULT_COMPRESSOR lz4 -d MEMCOMP_DEBUG_STATS \
     -e ZSMALLOC --set-val ZSMALLOC_CHAIN_SIZE 16 -d ZSMALLOC_STAT \
     -e CRYPTO_LZ4 -e CRYPTO_LZ4HC -e CRYPTO_ZSTD \
-    -e SCHED_BORE -e SCHED_CLASS_EXT -e AUTOFDO_CLANG \
+    -e SCHED_BORE -e SCHED_CLASS_EXT -e AUTOFDO_CLANG -e CPU_FREQ_TIMES \
     -d HUGETLBFS -e PTSHARE \
     -d SLUB_DEBUG -d MEM_ALLOC_PROFILING \
     --set-str INITRAMFS_SOURCE "" \
     --set-str CMDLINE "$GKI_CMDLINE"
 "${KMAKE[@]}" olddefconfig > /dev/null
 check_release_config
+op13_prepare_gki_make build
+trap - EXIT
 "${GKI_MAKE[@]}" -j"$JOBS" Image modules
+op13_require_kernel
 test "$(head -1 "$O/include/config/kernel.release")" = "$REL"
 rm -rf "$GKI_STAGE" && mkdir -p "$GKI_STAGE"
 "${GKI_MAKE[@]}" -j"$JOBS" modules_install INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="$GKI_STAGE"
 VARIANT=release python3 -I "$ROOT/scripts/verify_gki_7311.py" "$GKI_STAGE"
 
-# 2. Build & verify all 408 external modules (SoC 249 + Media 36 + Vendor 59 + Audcam 64)
+# 2. Build & verify the 408 base modules (SoC 249 + Media 36 + Vendor 59 + Audcam 64)
+# and the separately verified OP13 vendor additions.
 export VARIANT=release
+op13_gki_identity > "$GKI_STAGE/op13-gki.id"
 bash "$ROOT/scripts/test_soc_7311.sh" "$GKI_STAGE" | tee "$ROOT/out/release-soc.log"
 SOC_WORK=$(sed -n 's/^SoC work: //p' "$ROOT/out/release-soc.log" | tail -1)
+test -s "$SOC_WORK/verified.tsv"
+op13_require_stage "$GKI_STAGE"
+op13_gki_identity > "$SOC_WORK/op13-gki.id"
 bash "$ROOT/scripts/test_media_7311.sh" "$SOC_WORK" | tee "$ROOT/out/release-media.log"
 MEDIA_WORK=$(sed -n 's/^Media work: //p' "$ROOT/out/release-media.log" | tail -1)
 bash "$ROOT/scripts/test_vendor_7311.sh" "$SOC_WORK" "$MEDIA_WORK" | tee "$ROOT/out/release-vendor.log"
 VENDOR_WORK=$(sed -n 's/^Vendor work: //p' "$ROOT/out/release-vendor.log" | tail -1)
 bash "$ROOT/scripts/test_audcam_7311.sh" "$SOC_WORK" "$VENDOR_WORK" | tee "$ROOT/out/release-audcam.log"
 AUDCAM_WORK=$(sed -n 's/^Audcam work: //p' "$ROOT/out/release-audcam.log" | tail -1)
+op13_require_kernel
+op13_require_stage "$AUDCAM_WORK/logs"
 MOD_SRC=$AUDCAM_WORK/stage/lib/modules/$REL
 
 # 3. Build helpers & stage module layer
-PROD_CMDLINE="op13_modload_tolerate=1 driver_async_probe=synaptics_tcm_spi,synaptics_tcm_hbp oplus_bsp_synaptics_tcm2.async_probe=1 msm_drm.k618_bl_level=1433 printk.devkmsg=on log_buf_len=16M sysctl.kernel.panic_on_oops=0 panic=5 android_arch_task_struct_size=512 sched_proxy_exec=0 erofs.reserved_pages=64 restrict_cma_redirect=false sysctl.kernel.sched_util_clamp_min_rt_default=0 fw_devlink=on"
+PROD_CMDLINE="op13_modload_tolerate=1 driver_async_probe=synaptics_tcm_spi,synaptics_tcm_hbp oplus_bsp_synaptics_tcm2.async_probe=1 msm_drm.k618_bl_level=1433 log_buf_len=16M sysctl.kernel.panic_on_oops=0 panic=5 android_arch_task_struct_size=512 sched_proxy_exec=0 erofs.reserved_pages=64 restrict_cma_redirect=false sysctl.kernel.sched_util_clamp_min_rt_default=0 fw_devlink=on"
 
 rm -rf "$B" && mkdir -p "$T/rd/lib/modules" "$T/mods/lib/modules/$REL/kernel" "$B/helpers" "$B/tango32"
 cp "$ROOT/modules/k618_load.c" "$B/helpers/"
@@ -154,6 +176,39 @@ while read -r f; do
     cp "$f" "$K/"
     HAVE[$c]=1
 done < <(find "$MOD_SRC/kernel" -name '*.ko' | sort)
+
+# The Audcam manifest covers the base vendor set only. Take additions
+# exclusively from the freshly verified sibling stage of that same build.
+vendor_root=$(realpath -e "$VENDOR_WORK")
+oplus_stage=$(realpath -e "$vendor_root/oplus")
+[[ $(realpath -e "$AUDCAM_WORK/vendor_work") == "$vendor_root" &&
+   ${oplus_stage%/*} == "$vendor_root" && ${oplus_stage##*/} == oplus.?????? &&
+   -s $vendor_root/logs/op13-gki.id && -s $oplus_stage/verified.tsv ]] || {
+    echo 'Missing or unrelated OP13 vendor stage' >&2
+    exit 1
+}
+op13_require_stage "$vendor_root/logs"
+oplus_modules=(oplus_network_vnet.ko oplus_bsp_waker_identify.ko oplus_bsp_midas.ko)
+cmp -s "$oplus_stage/oplus.list" <(printf '%s\n' "${oplus_modules[@]}") || {
+    echo 'Unexpected OP13 vendor module manifest' >&2
+    exit 1
+}
+# Preserve the signed bytes verified by verify_soc_7311.py. The stock
+# vendor_dlkm list already declares these modules for the batch loader.
+for base in "${oplus_modules[@]}"; do
+    c=$(canon "$base")
+    [[ -z ${HAVE[$c]:-} && -z ${DROP_SET[$c]:-} ]] || {
+        echo "Duplicate or excluded OP13 module: $base" >&2
+        exit 1
+    }
+    digest=$(awk -F '\t' -v name="$base" '$1 == name {print $3}' "$oplus_stage/verified.tsv")
+    cp "$oplus_stage/signed/$base" "$K/$base"
+    [[ $digest =~ ^[0-9a-f]{64}$ && $(sha256sum < "$K/$base") == "$digest  -" ]] || {
+        echo "OP13 module differs from verified stage: $base" >&2
+        exit 1
+    }
+    HAVE[$c]=1
+done
 
 # Build the OP13 additions against the same GKI and final module providers.
 for group in sched hans; do
@@ -221,7 +276,22 @@ EOF
 
 mkdir -p "$B/full"
 python3 -I "$ROOT/scripts/mklists.py" "$T/rd/lib/modules" "$ST" "$B/full" "$B/late-extras.list"
+op13_hold_fs_log "$T/rd/lib/modules"
 python3 -I "$ROOT/scripts/hold_trace_7311.py" "$T/rd/lib/modules" "$B/full"
+# Use the same boot-critical providers as build_bootimg. A stock .ko
+# left on the second-stage partitions cannot replace a missing port.
+for name in smcinvoke_dlkm qseecom_dlkm si_core_module mem_object msm_drm msm_kgsl \
+            qcom_ice ufshcd-crypto-qti oplus_mdmfeature dwc3-msm usb_f_gsi tango32; do
+    [[ -s $T/rd/lib/modules/$name.ko ]] || {
+        echo "Missing boot-critical OP13 module: $name.ko" >&2
+        exit 1
+    }
+done
+# BinderStats must be available to servicemanager before the ramdisk goes away.
+grep -Fxq oplus_bsp_midas.ko "$T/rd/lib/modules/k618_batch.load" || {
+    echo 'Missing MIDAS in the OP13 boot batch' >&2
+    exit 1
+}
 python3 -I "$ROOT/scripts/check_op13_load_7311.py" "$T/rd/lib/modules"
 python3 -I - "$T/rd/lib/modules" <<'PY'
 from pathlib import Path
@@ -259,9 +329,11 @@ trap restore_cfg EXIT
     --set-str CMDLINE "$GKI_CMDLINE $PROD_CMDLINE"
 "${KMAKE[@]}" olddefconfig > /dev/null
 check_release_config
+op13_require_stage "$AUDCAM_WORK/logs"
 cp "$O/.config" "$B/config-release"
 sha256sum -c "$O/autofdo.sha256"
 cp "$O/autofdo.sha256" "$B/"
+op13_prepare_builtin_names
 "${GKI_MAKE[@]}" -j"$JOBS" security/selinux/
 "${GKI_MAKE[@]}" -j"$JOBS" Image
 python3 -I - "$O/arch/arm64/boot/Image" "$B/config-release" <<'PY'
@@ -274,6 +346,8 @@ if zlib.decompress(image[image.index(b"IKCFG_ST") + 8:], 31) != Path(sys.argv[2]
     raise SystemExit("final Image config differs from config-release")
 PY
 cmp -s <(awk -F'\t' '$3 == "vmlinux"' "$B/Module.symvers.before" | sort) <(sort "$O/vmlinux.symvers")
+op13_require_kernel
+op13_gki_identity > "$B/op13-gki.id"
 cp "$O/arch/arm64/boot/Image" "$B/Image.full"
 restore_cfg
 trap - EXIT

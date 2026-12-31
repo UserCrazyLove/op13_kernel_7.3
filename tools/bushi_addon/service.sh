@@ -17,23 +17,51 @@ fi
 while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done
 enabled "$MODDIR" || exit 0
 
-sh "$CTL" apply_tuning || klog "service: 首次应用调优失败"
-sh "$CTL" thermal_apply || klog "service: 首次应用温控失败"
+# Persist the GPU attempt before submitting it. The guard checks the driver's
+# acknowledgement without restarting KGSL or replaying an unconfirmed request.
+if [ -e "$MODDIR/data/.gpu_boot" ]; then
+    sh "$CTL" gpu_uv_boot_apply || klog "service: GPU 开机应用已跳过或未确认"
+fi
+sh "$CTL" svooc_daemon </dev/null >/dev/null 2>&1 &
+tries=0
+while ! daemon_running >/dev/null && [ "$tries" -lt 20 ]; do
+    sleep 0.1
+    tries=$((tries + 1))
+done
+guard_status=""
+if ! daemon_running >/dev/null; then
+    guard_status="，充电温控守护未启动"
+    klog "service: 充电温控守护未启动"
+    if [ -e "$MODDIR/data/.gpu_boot" ]; then
+        sh "$CTL" gpu_uv_set reset >/dev/null || klog "service: GPU 原厂恢复未确认"
+    fi
+fi
+
+publish_tuning() {
+    local msg
+    case "$1" in
+        0) msg="调优已提交" ;;
+        3) msg="调优部分未确认，请查看日志" ;;
+        *) msg="部分调优失败，请查看日志"
+           klog "apply_tuning: exit=$1" ;;
+    esac
+    release_matches || msg="$msg，快充和解容因内核版本不匹配已暂停"
+    set_status "$msg$guard_status"
+}
+
+sh "$CTL" apply_tuning
+first_rc=$?
+publish_tuning "$first_rc"
 (
     sleep 25
     enabled "$MODDIR" || exit 0
-    sh "$CTL" apply_tuning || klog "service: 延迟应用调优失败"
+    sh "$CTL" apply_tuning
+    delayed_rc=$?
+    publish_tuning "$delayed_rc"
 ) &
 
-for lun in /sys/bus/scsi/devices/0:0:0:*; do
-    [ -w "$lun/power/autosuspend_delay_ms" ] && [ -w "$lun/power/control" ] || continue
-    if [ "${lun##*/}" = "0:0:0:0" ]; then
-        delay_ms=6000
-    else
-        delay_ms=1000
-    fi
-    echo "$delay_ms" > "$lun/power/autosuspend_delay_ms" && echo auto > "$lun/power/control"
-done
+# UFS read-ahead & SCSI LUN autosuspend are managed via bushi_ctl.sh apply_tuning (apply_ufs)
+# with boot-scoped original-value tracking and selective restoration.
 
 # Allowlist state_synced release (other proxy rails can crash).
 # Keep the 7 rpmh-regulator allowlist rails intact; let the 5 interconnects + GCC
@@ -77,11 +105,8 @@ done
 ) &
 
 if release_matches; then
-    set_status "调优已生效"
-    boot_companion_exec cvchg service &
+    ( sh "$CTL" cvchg_start >/dev/null 2>&1 || klog "service: cvchg 未启动，请检查配置、冲突或驱动 ABI" ) &
     boot_companion_exec uvctl service &
 else
-    set_status "调优已生效，快充/解容因内核版本不匹配已暂停"
     klog "当前内核 $(uname -r)，驱动需要 $EXPECTED_RELEASE"
 fi
-sh "$CTL" svooc_daemon >/dev/null 2>&1 &

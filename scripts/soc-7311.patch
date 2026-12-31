@@ -3229,7 +3229,22 @@ index 83255a2..38225b7 100644
  static int entry_ffs_func_eps_disable(struct kretprobe_instance *ri,
  				    struct pt_regs *regs)
  {
-@@ -765,35 +727,6 @@ static int exit_ffs_func_unbind(struct kretprobe_instance *ri,
+@@ -633,10 +595,14 @@ static int entry_ffs_func_bind(struct kretprobe_instance *ri,
+ 	struct ffs_data *ffs = ffs_opts->dev->ffs_data;
+ 	void *context;
+ 
++	data->x0 = NULL;
+ 	if (!ffs)
+ 		return 0;
+ 
+ 	context = get_ipc_context(ffs);
++	/* A build without a standalone ffs_sb_fill can still log from bind. */
++	if (!context && ffs->dev_name)
++		create_ipc_context(ffs->dev_name, ffs);
+ 	data->x0 = ffs;
+ 	kprobe_log(context, "enter: state %d setup_state %d flag %lu",
+ 		ffs->state, ffs->setup_state, ffs->flags);
+@@ -765,35 +731,6 @@ static int exit_ffs_func_unbind(struct kretprobe_instance *ri,
  	return 0;
  }
  
@@ -3265,7 +3280,7 @@ index 83255a2..38225b7 100644
  #define ENTRY_EXIT(name) {\
  	.handler = exit_##name,\
  	.entry_handler = entry_##name,\
-@@ -809,6 +742,9 @@ static int exit_ffs_closed(struct kretprobe_instance *ri,
+@@ -809,6 +746,9 @@ static int exit_ffs_closed(struct kretprobe_instance *ri,
  	.kp.symbol_name = #name,\
  }
  
@@ -3275,7 +3290,7 @@ index 83255a2..38225b7 100644
  static struct kretprobe ffsprobes[] = {
  	ENTRY(ffs_user_copy_worker),
  	ENTRY_EXIT(ffs_epfile_io),
-@@ -827,10 +763,8 @@ static struct kretprobe ffsprobes[] = {
+@@ -827,10 +767,8 @@ static struct kretprobe ffsprobes[] = {
  	ENTRY_EXIT(ffs_aio_cancel),
  	ENTRY(ffs_epfile_release),
  	ENTRY_EXIT(ffs_epfile_ioctl),
@@ -3286,29 +3301,38 @@ index 83255a2..38225b7 100644
  	ENTRY(ffs_func_eps_disable),
  	ENTRY_EXIT(ffs_func_bind),
  	ENTRY(ffs_reset_work),
-@@ -840,7 +774,6 @@ static struct kretprobe ffsprobes[] = {
+@@ -840,53 +778,75 @@ static struct kretprobe ffsprobes[] = {
  	ENTRY(ffs_func_suspend),
  	ENTRY(ffs_func_resume),
  	ENTRY_EXIT(ffs_func_unbind),
 -	ENTRY_EXIT(ffs_closed)
  };
  
- static int __init kretprobe_init(void)
-@@ -859,6 +792,10 @@ static int __init kretprobe_init(void)
- 		if (ret < 0) {
- 			pr_err("register_kretprobe failed at %s, returned %d\n",
- 				ffsprobes[i].kp.symbol_name, ret);
-+			while (i--)
-+				unregister_kretprobe(&ffsprobes[i]);
-+			destroy_workqueue(ipc_wq);
-+			return ret;
- 		}
- 	}
- 	return 0;
-@@ -868,14 +805,6 @@ static void __exit kretprobe_exit(void)
- {
- 	int i;
- 
+-static int __init kretprobe_init(void)
+-{
+-	int ret;
+-	int i;
+-
+-	ipc_wq = alloc_ordered_workqueue("ipc_wq", 0);
+-	if (!ipc_wq) {
+-		pr_err("%s: Unable to create workqueue ipc_wq\n", __func__);
+-		return -ENOMEM;
+-	}
+-
+-	for (i = 0; i < ARRAY_SIZE(ffsprobes); i++) {
+-		ret = register_kretprobe(&ffsprobes[i]);
+-		if (ret < 0) {
+-			pr_err("register_kretprobe failed at %s, returned %d\n",
+-				ffsprobes[i].kp.symbol_name, ret);
+-		}
+-	}
+-	return 0;
+-}
+-
+-static void __exit kretprobe_exit(void)
+-{
+-	int i;
+-
 -	destroy_workqueue(ipc_wq);
 -	for (i = 0; i < num_devices; i++) {
 -		if (ipc_log_s[i].ffs) {
@@ -3317,13 +3341,31 @@ index 83255a2..38225b7 100644
 -		}
 -	}
 -
- 	for (i = 0; i < ARRAY_SIZE(ffsprobes); i++) {
- 		unregister_kretprobe(&ffsprobes[i]);
- 
-@@ -885,6 +814,14 @@ static void __exit kretprobe_exit(void)
- 				ffsprobes[i].nmissed,
- 				ffsprobes[i].kp.symbol_name);
- 	}
+-	for (i = 0; i < ARRAY_SIZE(ffsprobes); i++) {
+-		unregister_kretprobe(&ffsprobes[i]);
+-
+-		/* nmissed > 0 suggests that maxactive was set too low. */
+-		if (ffsprobes[i].nmissed > 0)
+-			pr_info("Missed probing %d instances of %s\n",
+-				ffsprobes[i].nmissed,
+-				ffsprobes[i].kp.symbol_name);
+-	}
+-}
+-
++static bool ffs_registered[ARRAY_SIZE(ffsprobes)];
++
++static void ffs_ipc_cleanup(void)
++{
++	int i;
++
++	for (i = ARRAY_SIZE(ffsprobes) - 1; i >= 0; i--) {
++		if (!ffs_registered[i])
++			continue;
++		unregister_kretprobe(&ffsprobes[i]);
++		if (ffsprobes[i].nmissed)
++			pr_info("Missed probing %d instances of %s\n",
++				ffsprobes[i].nmissed, ffsprobes[i].kp.symbol_name);
++	}
 +
 +	destroy_workqueue(ipc_wq);
 +	for (i = 0; i < num_devices; i++) {
@@ -3332,9 +3374,54 @@ index 83255a2..38225b7 100644
 +			ipc_log_s[i].context = NULL;
 +		}
 +	}
- }
- 
++}
++
++static int __init kretprobe_init(void)
++{
++	bool context_site = false, event_site = false;
++	int i, ret;
++
++	ipc_wq = alloc_ordered_workqueue("ipc_wq", 0);
++	if (!ipc_wq)
++		return -ENOMEM;
++
++	for (i = 0; i < ARRAY_SIZE(ffsprobes); i++) {
++		ret = register_kretprobe(&ffsprobes[i]);
++		/* LTO can inline individual FunctionFS helpers. */
++		if (ret == -ENOENT) {
++			pr_info("FunctionFS probe site unavailable: %s\n",
++				ffsprobes[i].kp.symbol_name);
++			continue;
++		}
++		if (ret) {
++			pr_err("register_kretprobe failed at %s, returned %d\n",
++			       ffsprobes[i].kp.symbol_name, ret);
++			goto fail;
++		}
++		ffs_registered[i] = true;
++		if (ffsprobes[i].entry_handler == entry_ffs_sb_fill ||
++		    ffsprobes[i].entry_handler == entry_ffs_func_bind)
++			context_site = true;
++		else
++			event_site = true;
++	}
++	if (context_site && event_site)
++		return 0;
++	pr_err("FunctionFS needs both a context probe and an event probe\n");
++	ret = -ENOENT;
++fail:
++	ffs_ipc_cleanup();
++	return ret;
++}
++
++static void __exit kretprobe_exit(void)
++{
++	ffs_ipc_cleanup();
++}
++
  module_init(kretprobe_init)
+ module_exit(kretprobe_exit)
+ MODULE_LICENSE("GPL");
 diff --git a/drivers/usb/typec/ucsi/ucsi_qti_glink.c b/drivers/usb/typec/ucsi/ucsi_qti_glink.c
 index 60d21a8..7f89c37 100644
 --- a/drivers/usb/typec/ucsi/ucsi_qti_glink.c

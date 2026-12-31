@@ -8,678 +8,503 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="title-wrap">
-      <h1 id="app-title">bushi.love 7.3</h1>
-      <span class="badge">v1.0.0</span>
-    </div>
-    <div class="top-actions">
-      <button class="icon-btn" id="btn-theme" title="深浅主题">
-        <svg id="ico-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
-      </button>
-      <button class="icon-btn" id="btn-lang" title="中英切换">EN</button>
-      <button class="icon-btn" id="btn-refresh" title="手动刷新">
-        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
-      </button>
-    </div>
-  </header>
-
-  <main class="pages">
-    <aside class="notice" id="ko-warning" role="status" hidden></aside>
-    <!-- TAB 1: 总览 -->
-    <section class="tab-panel active" id="tab-overview">
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="batt_live">实时电池与充电</h2>
-          <span class="pill" id="ov-proto">--</span>
-        </div>
-        <div class="stat-grid">
-          <div class="stat-box"><span data-i18n="soc">电量</span><strong id="ov-soc" class="c-soc">--</strong></div>
-          <div class="stat-box"><span data-i18n="power">实时功率</span><strong id="ov-power" class="c-pwr">--</strong></div>
-          <div class="stat-box"><span data-i18n="current">实时电流</span><strong id="ov-ibat" class="c-cur">--</strong></div>
-          <div class="stat-box"><span data-i18n="vcells">双电芯电压</span><strong id="ov-vcells">--</strong></div>
-          <div class="stat-box"><span data-i18n="vdiff">电芯压差</span><strong id="ov-vdiff">--</strong></div>
-          <div class="stat-box"><span data-i18n="vbus">总线电压</span><strong id="ov-vbus">--</strong></div>
-          <div class="stat-box"><span data-i18n="batt_temp">电池温度</span><strong id="ov-btemp" class="c-tmp">--</strong></div>
-          <div class="stat-box"><span data-i18n="btb_temp">排线座温度</span><strong id="ov-btb">--</strong></div>
-          <div class="stat-box"><span id="ov-stemp-label" data-i18n="shell_temp">机身壳温</span><strong id="ov-stemp">--</strong></div>
-        </div>
+  <div class="app">
+    <header class="hdr">
+      <div class="hdr-brand">
+        <span class="dot" id="hdr-dot"></span>
+        <h1 class="hdr-title">bushi.love</h1>
+        <span class="hdr-tag">7.3 · R2</span>
       </div>
-
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="batt_health_card">电池健康与容量</h2>
-          <span class="pill ok" id="ov-soh-pill">--</span>
-        </div>
-        <div class="stat-grid">
-          <div class="stat-box"><span data-i18n="qmax">最大容量 QMAX</span><strong id="ov-qmax">--</strong></div>
-          <div class="stat-box"><span data-i18n="fcc">测算容量 FCC</span><strong id="ov-fcc">--</strong></div>
-          <div class="stat-box"><span data-i18n="rm">剩余容量 RM</span><strong id="ov-rm">--</strong></div>
-          <div class="stat-box"><span data-i18n="cycles">循环次数</span><strong id="ov-cc">--</strong></div>
-          <div class="stat-box"><span data-i18n="real_soc">真实电量</span><strong id="ov-rsoc" class="c-soc">--</strong></div>
-          <div class="stat-box"><span data-i18n="hotspot">热点温度</span><strong id="ov-hot" class="c-tmp">--</strong></div>
-        </div>
-        <div class="kv-list" style="margin-top:10px;">
-          <div class="kv"><span data-i18n="batt_type">电池类型</span><strong id="ov-btype" class="mono">--</strong></div>
-          <div class="kv"><span data-i18n="manu_date">生产日期</span><strong id="ov-manu">--</strong></div>
-          <div class="kv"><span data-i18n="shutdown_v">当前关机电压</span><strong id="ov-shutv">--</strong></div>
-        </div>
+      <div class="hdr-acts">
+        <button type="button" class="ibtn" id="btn-theme" aria-label="Theme">
+          <svg id="ico-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+        </button>
+        <button type="button" class="ibtn" id="btn-lang">EN</button>
+        <button type="button" class="ibtn" id="btn-refresh" aria-label="Refresh">
+          <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        </button>
       </div>
+    </header>
 
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="memcomp_card">memcomp 状态</h2>
-          <span class="pill ok" id="ov-mc-algo">--</span>
-        </div>
-        <p class="card-sub" data-i18n="memcomp_desc">把后台不常用的内存实时压缩存放，减少杀后台并省电。</p>
-        <div class="stat-grid">
-          <div class="stat-box"><span data-i18n="mc_orig">压缩前</span><strong id="ov-mc-orig">--</strong></div>
-          <div class="stat-box"><span data-i18n="mc_comp">压缩后</span><strong id="ov-mc-comp">--</strong></div>
-          <div class="stat-box"><span data-i18n="mc_ratio">压缩比</span><strong id="ov-mc-ratio" class="c-pwr">--</strong></div>
-        </div>
-        <div class="kv-list" style="margin-top:10px;">
-          <div class="kv"><span data-i18n="mc_cur_algo">当前实际算法</span><strong id="ov-mc-cur">--</strong></div>
-          <div class="kv"><span data-i18n="mc_next_algo">下次启动选择</span><strong id="ov-mc-next">--</strong></div>
-        </div>
-      </div>
+    <main class="viewport">
+      <div class="view-inner">
+        <div class="alert" id="global-warn" hidden></div>
 
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="sys_status">内核运行状态</h2>
-          <span class="pill ok" id="ov-kstatus">--</span>
-        </div>
-        <div class="kv-list">
-          <div class="kv"><span data-i18n="kernel_ver">内核版本</span><strong id="ov-kver" class="mono">--</strong></div>
-          <div class="kv"><span data-i18n="uptime">开机时长</span><strong id="ov-uptime">--</strong></div>
-          <div class="kv"><span data-i18n="oplus_disp">一加原生显示驱动</span><strong id="ov-disp">--</strong></div>
-          <div class="kv"><span data-i18n="ov_walt_label">WALT 日用调度</span><strong id="ov-walt">--</strong></div>
-          <div class="kv"><span data-i18n="ptshare_stat">PTShare 页表共享</span><strong id="ov-ptshare">--</strong></div>
-          <div class="kv"><span data-i18n="ov_sleep_label">休眠同步与深睡</span><strong id="ov-sleep">--</strong></div>
-          <div class="kv"><span data-i18n="chg_mods">快充与解容组件</span><strong id="ov-mods">--</strong></div>
-        </div>
-      </div>
-
-      <div class="credits" data-i18n="credits">
-        鸣谢：palazik · walunt236 · nakixii · aapplle
-      </div>
-    </section>
-
-    <!-- TAB 2: 快充 -->
-    <section class="tab-panel" id="tab-charging">
-      <div class="section-label" data-i18n="sec_chg_stat">充电功率与时长统计</div>
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="chg_stat_title">实时功率与历史回看</h2>
-          <button type="button" class="pill" id="btn-sess-picker" style="border:none;cursor:pointer;" data-i18n="sess_live">当前实时 ▾</button>
-        </div>
-
-        <div class="chart-stats-row">
-          <div class="chart-stat"><div class="k" data-i18n="st_peak">峰值功率</div><div class="v" id="st-peak">--</div></div>
-          <div class="chart-stat"><div class="k" data-i18n="st_avg">平均功率</div><div class="v" id="st-avg">--</div></div>
-          <div class="chart-stat"><div class="k" data-i18n="st_soc">电量变化</div><div class="v" id="st-soc">--</div></div>
-        </div>
-
-        <div class="chart-tip" id="chart-tip">
-          <span id="chart-tip-t">--</span>
-          <strong id="chart-tip-v">--</strong>
-        </div>
-
-        <div class="bar-chart-box" id="bar-chart">
-          <div class="bar-chart-max" id="bar-max-label">-- W</div>
-          <div class="bar-empty" data-i18n="chart_empty">插电后每 15 秒自动记录功率曲线</div>
-        </div>
-        <div class="chart-axis">
-          <span id="axis-start">--:--</span>
-          <span id="axis-mid" data-i18n="axis_hint">点击折线节点查看时刻详情</span>
-          <span id="axis-end">--:--</span>
-        </div>
-
-        <div class="eta-banner" id="eta-banner" data-i18n="eta_idle">未接入充电器 · 可点击右上角回看历史充电</div>
-
-        <div class="btn-row">
-          <button class="btn" id="btn-sess-refresh" data-i18n="refresh_chart">刷新统计</button>
-          <button class="btn primary" id="btn-sess-export" data-i18n="export_csv">导出记录</button>
-          <button class="btn danger" id="btn-sess-clear" data-i18n="clear_history">清空历史</button>
-        </div>
-      </div>
-
-      <div class="section-label" data-i18n="sec_cvchg">融合快充与通用快充（UFCS / PPS）</div>
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="cvchg_title">恒压快充与智能温控</h2>
-          <span class="pill" id="cv-state">--</span>
-        </div>
-        <p class="card-sub" data-i18n="cvchg_sub">一加官方默认走 UFCS 融合快充，也支持第三方 PPS 快充；自动平稳控温并防止高电量提前掉回慢充。</p>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="cv_master">启用恒压快充接管</div>
-            <div class="item-desc" data-i18n="cv_master_d">关闭后将停止恒压控温守护并清除接管，完全交还原厂充电策略。</div>
+        <!-- PAGE 1: DASHBOARD (BENTO) -->
+        <section class="page on" id="p-home">
+          <div class="card">
+            <div class="card-top">
+              <h2 data-i18n="h_power">电源状态</h2>
+              <span class="tag" id="h-proto">--</span>
+            </div>
+            <div class="hero-top">
+              <div>
+                <div class="hero-soc num" id="h-soc">--%</div>
+                <div class="muted num" id="h-soc-sub">--</div>
+              </div>
+              <div>
+                <div class="hero-pwr num" id="h-pwr">-- W</div>
+                <div class="hero-cur num" id="h-cur">-- mA</div>
+              </div>
+            </div>
+            <div class="bar-track"><div class="bar-fill" id="h-soc-bar"></div></div>
+            <div class="strip4">
+              <div class="mini"><span data-i18n="batt_t">电池温</span><strong class="num" id="h-btemp">--</strong></div>
+              <div class="mini"><span id="h-stemp-k" data-i18n="shell_t">壳温</span><strong class="num" id="h-stemp">--</strong></div>
+              <div class="mini"><span data-i18n="cells_v">双电芯</span><strong class="num" id="h-vcells">--</strong></div>
+              <div class="mini"><span data-i18n="vbus_v">总线</span><strong class="num" id="h-vbus">--</strong></div>
+            </div>
           </div>
-          <input type="checkbox" class="toggle" id="cv-master" checked />
-        </div>
 
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="cv_ufcs">允许 UFCS 融合快充</div>
-            <div class="item-desc" data-i18n="cv_ufcs_d">一加官方默认主力快充协议，也兼容公版 UFCS 充电头（切换后重插生效）。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="cv-ufcs" />
-        </div>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="cv_pps">允许 PPS 通用快充</div>
-            <div class="item-desc" data-i18n="cv_pps_d">支持第三方 PD/PPS 充电头快充（切换后重插生效）。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="cv-pps" />
-        </div>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="cv_shell_inj">解除机身温度降速（壳温覆写）</div>
-            <div class="item-desc" data-i18n="cv_shell_inj_d">由 cvchg 按充电协议和电池温度控制壳温注入，高温时退回原厂策略。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="cv-shell-inj" />
-        </div>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="cv_force_buck">系统旁路时强制完全断充</div>
-            <div class="item-desc" data-i18n="cv_force_buck_d">开启系统旁路供电玩游戏时彻底停止给电池涓流充电，进一步降低发热。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="cv-force-buck" />
-        </div>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="cv_full_hook">防止高电量误判充满退回慢充</div>
-            <div class="item-desc" data-i18n="cv_full_hook_d">推荐开启：避免 80%~95% 时过早掉回 5V，同时完整保留所有过温保护。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="cv-full-hook" />
-        </div>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="cv_ladder_hook">提升高电量段快充电压上限</div>
-            <div class="item-desc" data-i18n="cv_ladder_hook_d">推荐开启：让快充在高电量阶段保持更久的高速充电。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="cv-ladder-hook" />
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="cv_thermal">期望温控目标 (0.1°C)</div>
-          <div class="item-desc" data-i18n="cv_thermal_d">把充电时的电池温度平稳控制在目标值附近（如 450 = 45.0°C，建议 400~450）。</div>
-          <input type="number" id="cv-thermal" min="300" max="495" step="5" value="450" />
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="cv_cap_max">UFCS 最大电流上限 (mA)</div>
-          <div class="item-desc" data-i18n="cv_cap_max_d">填 0 不限制（按充电头自动满血，上限 13700mA / 约 150W）；也可填 500~13700 手动限流。</div>
-          <div class="slider-row">
-            <button type="button" class="slider-lock-btn" data-lock="cv-cap-max-range" aria-label="Unlock slider"></button>
-            <input type="range" class="coui-range" id="cv-cap-max-range" min="0" max="13700" step="100" value="0" disabled />
-            <input type="number" class="slider-num" id="cv-cap-max" min="0" max="13700" step="100" value="0" />
-          </div>
-          <div class="watt-hint" id="cv-cap-max-watt">不限制（按充电头自动满血，上限约 150 W）</div>
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="cv_pps_max">PPS 最大电流上限 (mA)</div>
-          <div class="item-desc" data-i18n="cv_pps_max_d">填 0 不限制（按充电头自动满血，上限 6000mA / 约 66W）；也可填 500~6000 手动限流。</div>
-          <div class="slider-row">
-            <button type="button" class="slider-lock-btn" data-lock="cv-pps-max-range" aria-label="Unlock slider"></button>
-            <input type="range" class="coui-range" id="cv-pps-max-range" min="0" max="6000" step="100" value="0" disabled />
-            <input type="number" class="slider-num" id="cv-pps-max" min="0" max="6000" step="100" value="0" />
-          </div>
-          <div class="watt-hint" id="cv-pps-max-watt">不限制（按充电头自动满血，上限约 66 W）</div>
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="cv_setpoint">恒压目标电芯电压 (mV)</div>
-          <div class="item-desc" data-i18n="cv_setpoint_d">充电末期维持的最高单芯电压，默认 4560（不建议随意调高）。</div>
-          <input type="number" id="cv-setpoint" min="4300" max="4565" step="5" value="4560" />
-        </div>
-
-        <div class="btn-row">
-          <button class="btn primary" id="btn-cv-save" data-i18n="save_apply">保存并应用</button>
-          <button class="btn" id="btn-cv-reset" data-i18n="reset_default">恢复默认</button>
-        </div>
-        <div class="btn-row">
-          <button class="btn" id="btn-cv-restart" data-i18n="restart_svc">重启服务</button>
-          <button class="btn danger" id="btn-cv-clear" data-i18n="clear_forces">清除接管</button>
-        </div>
-      </div>
-
-      <div class="section-label" data-i18n="sec_svooc">旁路供电、停充上限与 SVOOC 控制</div>
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="svooc_title">旁路供电与补充限流</h2>
-          <span class="pill">7.3</span>
-        </div>
-        <p class="card-sub" data-i18n="svooc_sub">支持一键旁路供电、自定义停充百分比，以及使用 SVOOC 协议时的限流与壳温控制（48°C 或拔线自动还原）。</p>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="sv_plc">一键旁路供电</div>
-            <div class="item-desc" data-i18n="sv_plc_d">暂停给电池充电，改由电源直供机身，适合边插电边玩游戏降温。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="sv-plc" />
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="sv_up_limit">自定义停充上限 (%)</div>
-          <div class="item-desc" data-i18n="sv_up_limit_d">充到设定百分比自动停充保护电池；填 0 或 100 恢复充满。</div>
-          <input type="number" id="sv-up-limit" min="0" max="100" step="1" value="0" />
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="sv_max_ma">SVOOC 电流限制 (mA)</div>
-          <div class="item-desc" data-i18n="sv_max_ma_d">仅在走 SVOOC 协议时生效；填 0 按默认，滑动或输入可手动限流降温。</div>
-          <div class="slider-row">
-            <button type="button" class="slider-lock-btn" data-lock="sv-max-ma-range" aria-label="Unlock slider"></button>
-            <input type="range" class="coui-range" id="sv-max-ma-range" min="0" max="11000" step="100" value="0" disabled />
-            <input type="number" class="slider-num" id="sv-max-ma" min="0" max="11000" step="100" value="0" />
-          </div>
-          <div class="watt-hint" id="sv-max-ma-watt">原厂默认策略（不限流）</div>
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="sv_shell_c">SVOOC 壳温覆写 (0.1°C)</div>
-          <div class="item-desc" data-i18n="sv_shell_c_d">填 0 关闭；填 350~440（如 370 = 37.0°C）减少边充边用降速，电池超 48°C 自动关闭。</div>
-          <input type="number" id="sv-shell-c" min="0" max="440" step="5" value="0" />
-        </div>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="sv_vooc_dis">暂时禁用 SVOOC 协议</div>
-            <div class="item-desc" data-i18n="sv_vooc_dis_d">关闭后不再握手 SVOOC（可强制回落到 UFCS 或普通充电）。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="sv-vooc-dis" />
-        </div>
-
-        <div class="btn-row">
-          <button class="btn primary" id="btn-sv-save" data-i18n="save_apply">保存并应用</button>
-          <button class="btn" id="btn-sv-reset" data-i18n="reset_default">恢复默认</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 3: 解容 -->
-    <section class="tab-panel" id="tab-uvctl">
-      <div class="section-label" data-i18n="sec_uv">电池可用容量与关机门槛</div>
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="uv_title">电池解容与关机电压</h2>
-          <span class="pill" id="uv-state">--</span>
-        </div>
-        <p class="card-sub" data-i18n="uv_sub">释放硅碳电池被系统保守策略预留的底部可用电量，减少高循环后“还没用完就关机”的现象。</p>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="uv_master">启用电池解容</div>
-            <div class="item-desc" data-i18n="uv_master_d">关闭后自动恢复原厂关机电压与电量策略。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="uv-master" />
-        </div>
-
-        <div class="kv-list">
-          <div class="kv"><span data-i18n="uv_range">本机安全调节范围</span><strong id="uv-range">--</strong></div>
-          <div class="kv"><span data-i18n="uv_cur_mv">当前生效关机电压</span><strong id="uv-cur-mv">--</strong></div>
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="uv_mode">工作模式</div>
-          <div class="item-desc" data-i18n="uv_mode_d">日常推荐“温和软件模式”（不写芯片、随时无残留还原）；需要完整解锁低电量锁容再选深度模式。</div>
-          <input type="hidden" id="uv-mode" value="a1" />
-          <button type="button" class="coui-select-btn" id="uv-mode-trigger">
-            <span id="uv-mode-label">温和软件模式 · 调整关机电压</span>
-            <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="uv_target_mv">目标关机电压 (mV)</div>
-          <div class="item-desc" data-i18n="uv_target_mv_d">数值越低，低电量时能坚持越久；请在上方本机安全范围内选择。</div>
-          <input type="number" id="uv-target-mv" min="2800" max="3500" step="10" value="2800" />
-        </div>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="uv_no_ps">禁止 1% 强制超级省电</div>
-            <div class="item-desc" data-i18n="uv_no_ps_d">开启后电量掉到 1% 时不再强制弹黑屏省电，便于正常用完底部剩余电量。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="uv-no-ps" />
-        </div>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="uv_real_soc">显示更贴近真实的电量</div>
-            <div class="item-desc" data-i18n="uv_real_soc_d">让系统电量百分比更贴合电池真实剩余容量。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="uv-real-soc" />
-        </div>
-
-        <div class="btn-row">
-          <button class="btn primary" id="btn-uv-save" data-i18n="save_apply">保存并应用</button>
-          <button class="btn danger" id="btn-uv-restore" data-i18n="reset_default">恢复默认</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 4: 调优 -->
-    <section class="tab-panel" id="tab-tuning">
-      <div class="section-label" data-i18n="sec_walt">日用调度策略</div>
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="walt_title">WALT 日用调度</h2>
-          <span class="pill" id="walt-eff-pill">--</span>
-        </div>
-        <p class="card-sub" data-i18n="walt_sub">四档温和日用调度（立即生效，不锁频、不强限后台、不改动温控和充电）；切换档位不会重置其他调优项，切回系统接管仅恢复本次启动由模块修改且未被系统覆盖的参数。</p>
-
-        <div class="mode-grid" id="walt-mode-grid" role="radiogroup">
-          <button type="button" class="mode-opt" data-walt-mode="system">
-            <span class="mode-opt-t" data-i18n="walt_m_system">系统接管</span>
-            <span class="mode-opt-d" data-i18n="walt_m_system_d">停止模块干预，完全交由 ColorOS 策略</span>
-          </button>
-          <button type="button" class="mode-opt" data-walt-mode="powersave">
-            <span class="mode-opt-t" data-i18n="walt_m_powersave">续航</span>
-            <span class="mode-opt-d" data-i18n="walt_m_powersave_d">关预测负载、快降频，降低日常刷流功耗</span>
-          </button>
-          <button type="button" class="mode-opt" data-walt-mode="balanced">
-            <span class="mode-opt-t" data-i18n="walt_m_balanced">均衡（推荐）</span>
-            <span class="mode-opt-d" data-i18n="walt_m_balanced_d">120Hz 温和跟手，保守预测负载与平滑驻留</span>
-          </button>
-          <button type="button" class="mode-opt" data-walt-mode="performance">
-            <span class="mode-opt-t" data-i18n="walt_m_performance">性能</span>
-            <span class="mode-opt-d" data-i18n="walt_m_performance_d">更积极提频与前台保底，保持动态调频</span>
-          </button>
-        </div>
-
-        <div class="kv-list" style="margin-top:10px;">
-          <div class="kv"><span data-i18n="walt_cfg_label">已选策略</span><strong id="walt-cfg-val">--</strong></div>
-          <div class="kv"><span data-i18n="walt_eff_label">实际生效情况</span><strong id="walt-eff-val">--</strong></div>
-          <div class="kv"><span data-i18n="walt_gov_label">当前调频器 (簇0 / 簇6)</span><strong id="walt-gov-val" class="mono">--</strong></div>
-        </div>
-        <div class="live-meta mono" id="walt-live-box">--</div>
-
-        <div class="btn-row">
-          <button class="btn primary" id="btn-walt-apply" data-i18n="walt_apply">应用调度策略</button>
-          <button class="btn" id="btn-walt-refresh" data-i18n="walt_refresh">刷新状态</button>
-        </div>
-      </div>
-
-      <div class="section-label" data-i18n="sec_th">温控与性能释放</div>
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="th_title">温控放宽</h2>
-          <span class="pill" id="th-state">--</span>
-        </div>
-        <p class="card-sub" data-i18n="th_sub">仅在充电时放宽主板与壳温限制，拔线、温度读数异常或电池达到 48°C 时自动恢复。</p>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="th_enable">启用温控放宽</div>
-            <div class="item-desc" data-i18n="th_enable_d">对主板、PMIC、射频与壳温传感器写入温和参考值，关闭后立即恢复真实硬件读数（无需重启）。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="th-enable" />
-        </div>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="th_horae">关闭系统 Horae 温控限频</div>
-            <div class="item-desc" data-i18n="th_horae_d">减少 ColorOS 后台温控守护进程触发的降帧与降亮。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="th-horae" checked />
-        </div>
-
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="th_gauge">电量计 1 秒快速刷新</div>
-            <div class="item-desc" data-i18n="th_gauge_d">将电量计轮询周期设为 1000ms，提升功耗与电量读数实时性。</div>
-          </div>
-          <input type="checkbox" class="toggle" id="th-gauge" checked />
-        </div>
-
-        <div class="btn-row">
-          <button class="btn primary" id="btn-th-save" data-i18n="save_apply">保存并应用</button>
-          <button class="btn danger" id="btn-th-reset" data-i18n="reset_default">恢复默认</button>
-        </div>
-      </div>
-
-      <div class="section-label" data-i18n="sec_mc">后台留存与 memcomp</div>
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="tun_mc">memcomp 策略</h2>
-          <span class="pill ok" id="tun-mc-tier">--</span>
-        </div>
-        <p class="card-sub" data-i18n="tun_mc_sub">按内存规格自动分档（12GB→85% · 16GB→75% · 24GB→60%），可按需手动微调；以下压缩参数立即生效，算法切换需重启生效。</p>
-
-        <div class="sub-block">
-          <div class="sub-head">
-            <span class="item-title" data-i18n="mc_algo_title">启动压缩算法（重启生效）</span>
-            <span class="pill" id="mc-boot-pill">--</span>
-          </div>
-          <div class="item-desc" data-i18n="mc_algo_desc">仅保存下次启动所选算法，不会在线切换或自动重启；保存算法不影响调度与其他调优参数。</div>
-          <div class="mode-grid" id="mc-algo-grid" role="radiogroup">
-            <button type="button" class="mode-opt" data-mc-algo="lz4">
-              <span class="mode-opt-t" data-i18n="mc_opt_lz4">LZ4（默认）</span>
-              <span class="mode-opt-d" data-i18n="mc_opt_lz4_d">速度优先，低延迟响应，支持重压缩与去重</span>
+          <div class="bento">
+            <button type="button" class="tile" data-jump="perf:gpu">
+              <div class="tile-k"><span data-i18n="t_gpu">GPU 降压</span><span>›</span></div>
+              <div class="tile-v num" id="b-gpu-v">--</div>
+              <div class="tile-s" id="b-gpu-s">--</div>
             </button>
-            <button type="button" class="mode-opt" data-mc-algo="zstd">
-              <span class="mode-opt-t" data-i18n="mc_opt_zstd">Zstd</span>
-              <span class="mode-opt-d" data-i18n="mc_opt_zstd_d">压缩率优先，更高后台留存空间</span>
+            <button type="button" class="tile" data-jump="perf:sched">
+              <div class="tile-k"><span data-i18n="t_sched">调度与存储</span><span>›</span></div>
+              <div class="tile-v" id="b-sched-v">--</div>
+              <div class="tile-s" id="b-sched-s">--</div>
+            </button>
+            <button type="button" class="tile" data-jump="perf:sys">
+              <div class="tile-k"><span data-i18n="t_mem">内存与压缩</span><span>›</span></div>
+              <div class="tile-v num" id="b-mem-v">--</div>
+              <div class="tile-s" id="ov-ptshare">--</div>
+            </button>
+            <button type="button" class="tile" data-jump="batt">
+              <div class="tile-k"><span data-i18n="t_batt">电池与解容</span><span>›</span></div>
+              <div class="tile-v num" id="b-batt-v">--</div>
+              <div class="tile-s num" id="b-batt-s">--</div>
             </button>
           </div>
-          <div class="kv-list" style="margin-top:8px;">
-            <div class="kv"><span data-i18n="mc_cur_algo">当前实际算法</span><strong id="mc-cur-algo">--</strong></div>
-            <div class="kv"><span data-i18n="mc_next_algo">下次启动选择</span><strong id="mc-next-algo">--</strong></div>
+
+          <div class="card">
+            <div class="card-top">
+              <h2 data-i18n="h_sys">系统概览</h2>
+              <span class="tag green" id="h-kstatus">--</span>
+            </div>
+            <div class="row"><span class="muted" data-i18n="kver">内核</span><strong class="row-v mono" id="h-kver">--</strong></div>
+            <div class="row"><span class="muted" data-i18n="uptime">运行</span><strong class="row-v num" id="h-uptime">--</strong></div>
+            <div class="row"><span class="muted" data-i18n="sleep_s">深睡</span><strong class="row-v num" id="h-sleep">--</strong></div>
+            <div class="row"><span class="muted" data-i18n="mods_s">组件</span><strong class="row-v" id="h-mods">--</strong></div>
           </div>
-          <p id="mc-unsupported-note" class="notice" data-i18n="mc_unsupported_note" hidden>当前内核未提供 boot_compressor 节点，仅显示当前算法，暂不支持切换。</p>
-          <p id="mc-state-note" class="notice" hidden></p>
-          <p id="mc-reboot-note" class="notice" data-i18n="mc_reboot_note" hidden>已保存的下次启动算法与当前已启用算法不同；手动重启后将按此配置提交，若存在显式启动参数或内核回退仍以实际启动结果为准（不会在线切换或自动重启）。</p>
-          <div class="btn-row">
-            <button class="btn primary" id="btn-mc-algo-save" data-i18n="mc_algo_save">保存算法选择（重启生效）</button>
+        </section>
+
+        <!-- PAGE 2: PERFORMANCE (UNIFIED GPU / SCHED / MEM & SYS) -->
+        <section class="page" id="p-perf">
+          <div class="seg" data-seg="perf">
+            <button type="button" class="seg-btn on" data-sub="gpu" data-i18n="seg_gpu">GPU 降压</button>
+            <button type="button" class="seg-btn" data-sub="sched" data-i18n="seg_sched">调度 · UFS</button>
+            <button type="button" class="seg-btn" data-sub="sys" data-i18n="seg_sys">内存 · 系统</button>
           </div>
-        </div>
 
-        <div class="field-row">
-          <div class="item-title" data-i18n="t_ks">后台内存压缩积极度 (0~200)</div>
-          <div class="item-desc" data-i18n="t_ks_d">数值越高，系统越积极把不常用的后台内存压小腾出空间，减少杀后台（默认 80）。</div>
-          <input type="number" id="tun-ks" min="0" max="200" value="80" />
-        </div>
+          <!-- PERF / GPU (MERGED RUNTIME + BOOT) -->
+          <div class="sub on" id="s-gpu">
+            <div class="card">
+              <div class="card-top">
+                <h2 data-i18n="gpu_h">GPU 降压控制</h2>
+                <span class="tag" id="g-badge">--</span>
+              </div>
+              <div class="alert" id="g-alert" hidden></div>
 
-        <div class="field-row">
-          <div class="item-title" data-i18n="t_ds">前台吃紧时压缩倾向 (0~200)</div>
-          <div class="item-desc" data-i18n="t_ds_d">数值越低，前台打开大应用时越少等待压缩、跟手度更好（默认 40）。</div>
-          <input type="number" id="tun-ds" min="0" max="200" value="40" />
-        </div>
+              <div class="gpu-hero">
+                <div>
+                  <div class="gpu-big num" id="g-active">--</div>
+                  <div class="gpu-sub" id="g-meta">--</div>
+                </div>
+                <span class="tag" id="g-mode-tag">--</span>
+              </div>
 
-        <div class="field-row">
-          <div class="item-title" data-i18n="t_mp">允许压缩内存最大占比 (%)</div>
-          <div class="item-desc" data-i18n="t_mp_d">限制压缩区最多占总内存的比例，建议 45%~65%（默认 55）。</div>
-          <input type="number" id="tun-mp" min="10" max="90" value="55" />
-        </div>
+              <div class="card-top" style="margin-bottom:4px;">
+                <span class="row-t" data-i18n="gpu_pick">选择档位</span>
+                <span class="muted num" id="g-cap">--</span>
+              </div>
+              <div class="step-rail" id="g-rail"></div>
 
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="tun_recomp">冷数据二次深度压缩</div>
-            <div class="item-desc" data-i18n="tun_recomp_d">对很久不用的压缩内存再压一遍省空间，但会增加一点耗电，日常建议关闭。</div>
+              <div class="row" style="margin-top:8px;">
+                <div class="row-l">
+                  <div class="row-t" data-i18n="gpu_keep">重启后保持此档位</div>
+                  <div class="row-d" id="g-keep-desc" data-i18n="gpu_keep_d">与上方档位统一控制；异常重启或故障回退时自动关闭保护。</div>
+                </div>
+                <input type="checkbox" class="sw" id="g-keep" />
+              </div>
+
+              <div class="acts">
+                <button type="button" class="btn pri" id="g-apply" disabled data-i18n="gpu_apply">立即应用</button>
+                <button type="button" class="btn" id="g-reset" disabled data-i18n="gpu_reset">恢复原厂</button>
+              </div>
+              <div class="acts" id="g-boot-kill-wrap" hidden>
+                <button type="button" class="btn danger" id="g-boot-kill" data-i18n="gpu_kill_boot">强制关闭开机自启</button>
+              </div>
+
+              <details class="fold" id="g-tbl-fold" hidden>
+                <summary>
+                  <span data-i18n="gpu_tbl_h">频点 ARC 档位表</span>
+                  <span class="tag num" id="g-tbl-cnt">--</span>
+                </summary>
+                <table class="tbl num">
+                  <thead><tr><th data-i18n="freq">频率</th><th data-i18n="arc_col">原厂 → 目标 ARC</th></tr></thead>
+                  <tbody id="g-tbl-body"></tbody>
+                </table>
+              </details>
+            </div>
           </div>
-          <input type="checkbox" class="toggle" id="tun-rc" />
-        </div>
 
-        <div class="item-row">
-          <div class="item-text">
-            <div class="item-title" data-i18n="tun_dedup">相同内存内容合并</div>
-            <div class="item-desc" data-i18n="tun_dedup_d">查找并合并重复内存页省空间，会带来一定 CPU 开销，日常建议关闭。</div>
+          <!-- PERF / SCHED & UFS -->
+          <div class="sub" id="s-sched">
+            <div class="card">
+              <div class="card-top">
+                <h2 data-i18n="walt_h">WALT 调度</h2>
+                <span class="tag" id="w-badge">--</span>
+              </div>
+              <div class="alert" id="w-alert" hidden></div>
+              <div class="choice-grid" id="w-grid">
+                <button type="button" class="choice" data-w="system" style="grid-column:1/-1;"><span class="choice-t" data-i18n="w_sys">系统接管</span><span class="choice-d" data-i18n="w_sys_d">交由 ColorOS 原厂策略</span></button>
+                <button type="button" class="choice" data-w="powersave"><span class="choice-t" data-i18n="w_ps">续航</span><span class="choice-d" data-i18n="w_ps_d">快降频省电</span></button>
+                <button type="button" class="choice" data-w="balanced"><span class="choice-t" data-i18n="w_bal">均衡</span><span class="choice-d" data-i18n="w_bal_d">120Hz 推荐</span></button>
+                <button type="button" class="choice" data-w="efficiency"><span class="choice-t" data-i18n="w_eff">效率</span><span class="choice-d" data-i18n="w_eff_d">多窗口提效</span></button>
+                <button type="button" class="choice" data-w="performance"><span class="choice-t" data-i18n="w_perf">性能</span><span class="choice-d" data-i18n="w_perf_d">积极提频</span></button>
+              </div>
+              <div class="acts">
+                <button type="button" class="btn pri" id="w-apply" data-i18n="apply">应用</button>
+              </div>
+              <details class="fold">
+                <summary data-i18n="live_node">实时节点</summary>
+                <div class="term" id="w-live">--</div>
+              </details>
+            </div>
+
+            <div class="card">
+              <div class="card-top">
+                <h2 data-i18n="ufs_h">UFS 预读与休眠</h2>
+                <span class="tag" id="u-badge">--</span>
+              </div>
+              <div class="alert" id="u-alert" hidden></div>
+              <div class="choice-grid" id="u-grid">
+                <button type="button" class="choice" data-u="system"><span class="choice-t" data-i18n="u_sys">系统接管</span><span class="choice-d" data-i18n="u_sys_d">原厂参数</span></button>
+                <button type="button" class="choice" data-u="readahead"><span class="choice-t" data-i18n="u_ra">仅 128KB</span><span class="choice-d" data-i18n="u_ra_d">系统休眠</span></button>
+                <button type="button" class="choice" data-u="default"><span class="choice-t" data-i18n="u_def">默认推荐</span><span class="choice-d" data-i18n="u_def_d">6s / 1s</span></button>
+                <button type="button" class="choice" data-u="powersave"><span class="choice-t" data-i18n="u_ps">快休眠</span><span class="choice-d" data-i18n="u_ps_d">2s / 1s</span></button>
+              </div>
+              <div class="acts">
+                <button type="button" class="btn pri" id="u-apply" data-i18n="apply">应用</button>
+              </div>
+              <details class="fold">
+                <summary data-i18n="live_node">实时节点</summary>
+                <div class="term" id="u-live">--</div>
+              </details>
+            </div>
           </div>
-          <input type="checkbox" class="toggle" id="tun-dd" />
-        </div>
-        <p id="mc-note" class="notice" data-i18n="mc_note" hidden>二次压缩与去重仅在 LZ4 直压模式下生效。</p>
+
+          <!-- PERF / MEMORY, THERMAL, SLEEP & LOGS -->
+          <div class="sub" id="s-sys">
+            <div class="card">
+              <div class="card-top">
+                <h2 data-i18n="mem_h">内存与启动压缩</h2>
+                <span class="tag blue" id="m-tier">--</span>
+              </div>
+              <div class="choice-grid" id="mc-grid">
+                <button type="button" class="choice" data-mc="lz4"><span class="choice-t">LZ4</span><span class="choice-d" data-i18n="mc_lz4_d">低延迟 · 支持去重/重压</span></button>
+                <button type="button" class="choice" data-mc="zstd"><span class="choice-t">Zstd</span><span class="choice-d" data-i18n="mc_zstd_d">高压缩率 · 后台留存</span></button>
+              </div>
+              <div class="row" style="margin-top:6px;"><span class="muted" data-i18n="mc_stat">算法状态</span><strong class="row-v" id="mc-stat">--</strong></div>
+              <div class="alert" id="mc-alert" hidden></div>
+              <div class="acts" style="margin-top:8px;">
+                <button type="button" class="btn" id="mc-save" data-i18n="mc_save">保存算法（重启生效）</button>
+              </div>
+
+              <div class="row" style="margin-top:10px;">
+                <div class="row-l"><div class="row-t" data-i18n="pt_t">PTShare 页表共享</div><div class="row-d" data-i18n="pt_d">立即生效，跨进程共享只读页表</div></div>
+                <input type="checkbox" class="sw" id="tun-ptshare" checked />
+              </div>
+              <div class="row">
+                <div class="row-l"><div class="row-t" data-i18n="rc_t">冷数据二次压缩</div><div class="row-d" data-i18n="rc_d">仅 LZ4 可用，日常建议关闭</div></div>
+                <input type="checkbox" class="sw" id="m-rc" />
+              </div>
+              <div class="row">
+                <div class="row-l"><div class="row-t" data-i18n="dd_t">内存页去重</div><div class="row-d" data-i18n="dd_d">仅 LZ4 可用，日常建议关闭</div></div>
+                <input type="checkbox" class="sw" id="m-dd" />
+              </div>
+              <div class="row">
+                <div class="row-l"><div class="row-t" data-i18n="ds_t">深度休眠投票释放</div><div class="row-d" data-i18n="ds_d">重启生效</div></div>
+                <input type="checkbox" class="sw" id="m-sync" checked />
+              </div>
+              <div class="row">
+                <div class="row-l"><div class="row-t" data-i18n="art_t">Oryon ART 指令集加速</div><div class="row-d" data-i18n="art_d">重启生效</div></div>
+                <input type="checkbox" class="sw" id="m-art" checked />
+              </div>
+
+              <details class="fold">
+                <summary data-i18n="vm_adv">VM 与压缩数值微调</summary>
+                <div class="num-box"><span class="unit">kswapd</span><input type="number" id="m-ks" min="0" max="200" value="90" /><span class="unit">direct</span><input type="number" id="m-ds" min="0" max="200" value="35" /></div>
+                <div class="num-box"><span class="unit">pool%</span><input type="number" id="m-mp" min="10" max="90" value="60" /><span class="unit">wm</span><input type="number" id="m-wm" min="10" max="500" value="50" /></div>
+                <div class="num-box"><span class="unit">vfs</span><input type="number" id="m-vfs" min="10" max="200" value="60" /><span class="unit">compact</span><input type="number" id="m-cp" min="0" max="100" value="0" /></div>
+                <div class="num-box"><span class="unit">dirty%</span><input type="number" id="m-dr" min="5" max="60" value="20" /><span class="unit">bg%</span><input type="number" id="m-dbr" min="1" max="30" value="5" /></div>
+              </details>
+              <div class="alert" id="m-alert" hidden></div>
+              <div class="acts">
+                <button type="button" class="btn pri" id="m-save" data-i18n="save">保存并应用</button>
+                <button type="button" class="btn" id="m-reset" data-i18n="reset">恢复默认</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-top">
+                <h2 data-i18n="th_h">充电温控放宽</h2>
+                <span class="tag" id="th-badge">--</span>
+              </div>
+              <div class="alert" id="th-alert" hidden></div>
+              <div class="row">
+                <div class="row-l"><div class="row-t" data-i18n="th_en">启用温控放宽</div><div class="row-d" data-i18n="th_en_d">仅插电且电池 &lt;48°C 生效，拔线自动还原</div></div>
+                <input type="checkbox" class="sw" id="th-en" />
+              </div>
+              <div class="row">
+                <div class="row-l"><div class="row-t" data-i18n="th_ho">暂停 Horae 限频</div></div>
+                <input type="checkbox" class="sw" id="th-ho" checked />
+              </div>
+              <div class="row">
+                <div class="row-l"><div class="row-t" data-i18n="th_ga">电量计 1 秒快刷</div></div>
+                <input type="checkbox" class="sw" id="th-ga" checked />
+              </div>
+              <div class="acts">
+                <button type="button" class="btn pri" id="th-save" data-i18n="save">保存并应用</button>
+                <button type="button" class="btn danger" id="th-reset" data-i18n="reset">恢复默认</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-top">
+                <h2 data-i18n="slp_h">休眠与日志</h2>
+                <span class="tag" id="slp-badge">--</span>
+              </div>
+              <div class="row"><span class="muted">state_synced</span><strong class="row-v num" id="slp-sync">--</strong></div>
+              <div class="row"><span class="muted">AOSD / CXSD</span><strong class="row-v mono" id="slp-hw">--</strong></div>
+              <div class="row"><span class="muted">Suspend</span><strong class="row-v mono" id="slp-sus">--</strong></div>
+              <details class="fold" id="log-fold">
+                <summary data-i18n="log_h">展开运行日志</summary>
+                <div class="term" id="log-box">--</div>
+                <div class="acts">
+                  <button type="button" class="btn" id="log-ref" data-i18n="refresh">刷新</button>
+                  <button type="button" class="btn pri" id="log-exp" data-i18n="export">导出</button>
+                  <button type="button" class="btn danger" id="log-clr" data-i18n="clear">清空</button>
+                </div>
+              </details>
+            </div>
+          </div>
+        </section>
+
+        <!-- PAGE 3: CHARGING (CURVE / CONTROLS) -->
+        <section class="page" id="p-chg">
+          <div class="seg" data-seg="chg">
+            <button type="button" class="seg-btn on" data-sub="curve" data-i18n="seg_curve">功率曲线</button>
+            <button type="button" class="seg-btn" data-sub="ctl" data-i18n="seg_ctl">快充与旁路</button>
+          </div>
+
+          <div class="sub on" id="s-curve">
+            <div class="card">
+              <div class="card-top">
+                <h2 data-i18n="curve_h">实时功率</h2>
+                <button type="button" class="tag blue" id="btn-sess" data-i18n="sess_live">当前实时 ▾</button>
+              </div>
+              <div class="strip4" style="grid-template-columns:repeat(3,minmax(0,1fr));">
+                <div class="mini"><span data-i18n="peak">峰值</span><strong class="num" id="c-peak">--</strong></div>
+                <div class="mini"><span data-i18n="avg">平均</span><strong class="num" id="c-avg">--</strong></div>
+                <div class="mini"><span data-i18n="delta">电量</span><strong class="num" id="c-soc">--</strong></div>
+              </div>
+              <div class="chart-tip" id="c-tip"><span id="c-tip-l">--</span><strong class="num" id="c-tip-r">--</strong></div>
+              <div class="chart-box" id="c-box">
+                <span class="chart-max num" id="c-max">-- W</span>
+                <div class="chart-empty" data-i18n="chart_empty">插电后自动记录功率曲线</div>
+              </div>
+              <div class="chart-axis num"><span id="c-t0">--:--</span><span id="c-t1">--:--</span></div>
+              <div class="eta" id="c-eta">--</div>
+              <div class="acts">
+                <button type="button" class="btn" id="c-ref" data-i18n="refresh">刷新</button>
+                <button type="button" class="btn pri" id="c-exp" data-i18n="export">导出</button>
+                <button type="button" class="btn danger" id="c-clr" data-i18n="clear">清空</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-top">
+                <h2 data-i18n="hs_h">握手详情</h2>
+                <span class="tag" id="hs-tag">--</span>
+              </div>
+              <div class="row"><span class="muted" data-i18n="hs_adp">协议 / 充电头</span><strong class="row-v" id="hs-adp">--</strong></div>
+              <div class="row"><span class="muted" data-i18n="hs_pwr">适配器功率</span><strong class="row-v num" id="hs-pwr">--</strong></div>
+              <div class="row"><span class="muted" data-i18n="hs_cbl">线缆 E-Mark</span><strong class="row-v" id="hs-cbl">--</strong></div>
+              <div class="term" id="hs-pdo" hidden></div>
+            </div>
+          </div>
+
+          <div class="sub" id="s-ctl">
+            <div class="card">
+              <div class="card-top">
+                <h2 data-i18n="quick_chg">快捷充电控制</h2>
+                <span class="tag" id="sv-tag">--</span>
+              </div>
+              <div class="alert" id="sv-alert" hidden></div>
+              <div class="row">
+                <div class="row-l"><div class="row-t" data-i18n="plc_t">一键旁路供电</div><div class="row-d" id="sv-plc-s">--</div></div>
+                <input type="checkbox" class="sw" id="sv-plc" />
+              </div>
+              <div class="row" style="flex-direction:column;align-items:stretch;">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <span class="row-t" data-i18n="lim_t">停充上限</span>
+                  <span class="muted num" id="sv-lim-s">--</span>
+                </div>
+                <div class="chips" data-chips="sv-lim">
+                  <button type="button" class="chip" data-v="0" data-i18n="full">充满</button>
+                  <button type="button" class="chip" data-v="80">80%</button>
+                  <button type="button" class="chip" data-v="85">85%</button>
+                  <button type="button" class="chip" data-v="90">90%</button>
+                </div>
+                <div class="num-box"><input type="number" id="sv-lim" min="0" max="100" value="0" /><span class="unit">0 或 60~100%</span></div>
+              </div>
+              <details class="fold">
+                <summary data-i18n="sv_more">SVOOC 限流与壳温设置</summary>
+                <div class="chips" data-chips="sv-ma">
+                  <button type="button" class="chip" data-v="0" data-i18n="stock">原厂</button>
+                  <button type="button" class="chip" data-v="3000">3A</button>
+                  <button type="button" class="chip" data-v="5000">5A</button>
+                  <button type="button" class="chip" data-v="8000">8A</button>
+                </div>
+                <div class="num-box"><span class="unit">mA</span><input type="number" id="sv-ma" min="0" max="11000" step="100" value="0" /></div>
+                <div class="hint" id="sv-ma-h">--</div>
+                <div class="num-box"><span class="unit">壳温 0.1°C</span><input type="number" id="sv-sh" min="0" max="440" step="5" value="0" /></div>
+                <div class="row">
+                  <div class="row-l"><div class="row-t" data-i18n="sv_dis">禁用 SVOOC（重插生效）</div></div>
+                  <input type="checkbox" class="sw" id="sv-dis" />
+                </div>
+              </details>
+              <div class="acts">
+                <button type="button" class="btn pri" id="sv-save" data-i18n="save">保存并应用</button>
+                <button type="button" class="btn" id="sv-reset" data-i18n="reset">恢复默认</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-top">
+                <h2 data-i18n="cv_h">恒压快充 (UFCS / PPS)</h2>
+                <span class="tag" id="cv-tag">--</span>
+              </div>
+              <div class="alert" id="cv-alert" hidden></div>
+              <div class="row">
+                <div class="row-l"><div class="row-t" data-i18n="cv_en">启用恒压接管</div><div class="row-d" id="cv-svc">--</div></div>
+                <input type="checkbox" class="sw" id="cv-en" checked />
+              </div>
+              <div class="row"><div class="row-l"><div class="row-t">UFCS 融合快充</div></div><input type="checkbox" class="sw" id="cv-ufcs" /></div>
+              <div class="row"><div class="row-l"><div class="row-t">PPS 通用快充</div></div><input type="checkbox" class="sw" id="cv-pps" /></div>
+              <div class="row"><div class="row-l"><div class="row-t" data-i18n="cv_sh">解除壳温降速</div></div><input type="checkbox" class="sw" id="cv-sh" /></div>
+
+              <details class="fold">
+                <summary data-i18n="cv_more">温控、电流与保护参数</summary>
+                <div class="row"><div class="row-l"><div class="row-t" data-i18n="cv_bk">旁路时强制断充</div></div><input type="checkbox" class="sw" id="cv-bk" /></div>
+                <div class="row"><div class="row-l"><div class="row-t" data-i18n="cv_fh">防高电量早退 5V</div></div><input type="checkbox" class="sw" id="cv-fh" /></div>
+                <div class="row"><div class="row-l"><div class="row-t" data-i18n="cv_lh">提升高电量电压上限</div></div><input type="checkbox" class="sw" id="cv-lh" /></div>
+                <div class="chips" data-chips="cv-th">
+                  <button type="button" class="chip" data-v="400">40°C</button>
+                  <button type="button" class="chip" data-v="420">42°C</button>
+                  <button type="button" class="chip" data-v="450">45°C</button>
+                </div>
+                <div class="num-box"><span class="unit">温控</span><input type="number" id="cv-th" min="300" max="495" step="5" value="450" /><span class="unit">mV</span><input type="number" id="cv-sp" min="4300" max="4565" step="5" value="4560" /></div>
+                <div class="num-box"><span class="unit">UFCS</span><input type="number" id="cv-um" min="0" max="13700" step="100" value="0" /><span class="unit">PPS</span><input type="number" id="cv-pm" min="0" max="6000" step="100" value="0" /></div>
+                <div class="acts">
+                  <button type="button" class="btn" id="cv-rst" data-i18n="cv_rst">重启服务</button>
+                  <button type="button" class="btn danger" id="cv-clr" data-i18n="cv_clr">清除接管</button>
+                </div>
+              </details>
+              <div class="acts">
+                <button type="button" class="btn pri" id="cv-save" data-i18n="save">保存并应用</button>
+                <button type="button" class="btn" id="cv-def" data-i18n="reset">恢复默认</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- PAGE 4: BATTERY (UNLOCK & HEALTH) -->
+        <section class="page" id="p-batt">
+          <div class="card">
+            <div class="card-top">
+              <h2 data-i18n="uv_h">电池解容</h2>
+              <span class="tag" id="uv-tag">--</span>
+            </div>
+            <div class="alert" id="uv-alert" hidden></div>
+            <div class="row">
+              <div class="row-l"><div class="row-t" data-i18n="uv_en">启用电池解容</div><div class="row-d num" id="uv-sub">--</div></div>
+              <input type="checkbox" class="sw" id="uv-en" />
+            </div>
+
+            <div class="choice-grid col3" id="uv-grid" style="margin:10px 0;">
+              <button type="button" class="choice sel" data-uv="a1"><span class="choice-t">A1 温和</span><span class="choice-d" data-i18n="uv_a1">零写入推荐</span></button>
+              <button type="button" class="choice" data-uv="a2"><span class="choice-t">A2 去锁容</span><span class="choice-d" data-i18n="uv_a2">0 循环门槛</span></button>
+              <button type="button" class="choice" data-uv="b"><span class="choice-t">B 深度</span><span class="choice-d" data-i18n="uv_b">驱动模式</span></button>
+            </div>
+
+            <div id="uv-mv-wrap">
+              <div class="chips" data-chips="uv-mv">
+                <button type="button" class="chip" data-v="2800">2800 mV</button>
+                <button type="button" class="chip" data-v="2900">2900 mV</button>
+                <button type="button" class="chip" data-v="3000">3000 mV</button>
+              </div>
+              <div class="num-box"><input type="number" id="uv-mv" min="2800" max="3500" step="10" value="2800" /><span class="unit num" id="uv-rng">2800~3500 mV</span></div>
+            </div>
+
+            <div class="row" style="margin-top:6px;"><div class="row-l"><div class="row-t" data-i18n="uv_ps">禁止 1% 强制超级省电</div></div><input type="checkbox" class="sw" id="uv-ps" /></div>
+            <div class="row"><div class="row-l"><div class="row-t" data-i18n="uv_rs">显示贴近真实电量</div></div><input type="checkbox" class="sw" id="uv-rs" /></div>
+
+            <div class="acts">
+              <button type="button" class="btn pri" id="uv-save" data-i18n="save">保存并应用</button>
+              <button type="button" class="btn danger" id="uv-reset" data-i18n="reset">恢复原厂</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-top">
+              <h2 data-i18n="bh_h">电池健康</h2>
+              <span class="tag green num" id="bh-soh">--</span>
+            </div>
+            <div class="strip4" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:8px;">
+              <div class="mini"><span>QMAX</span><strong class="num" id="bh-qmax">--</strong></div>
+              <div class="mini"><span>FCC</span><strong class="num" id="bh-fcc">--</strong></div>
+              <div class="mini"><span data-i18n="rm">剩余 RM</span><strong class="num" id="bh-rm">--</strong></div>
+            </div>
+            <div class="row"><span class="muted" data-i18n="cycles">循环次数</span><strong class="row-v num" id="bh-cc">--</strong></div>
+            <div class="row"><span class="muted" data-i18n="real_fcc">真实 FCC</span><strong class="row-v num" id="bh-rfcc">--</strong></div>
+            <div class="row"><span class="muted" data-i18n="ddrc">原厂 VBAT0/1</span><strong class="row-v num" id="bh-ddrc">--</strong></div>
+            <div class="row"><span class="muted" data-i18n="cell_info">电芯 / 出厂</span><strong class="row-v mono" id="bh-info">--</strong></div>
+          </div>
+        </section>
       </div>
+    </main>
 
-      <div class="section-label" data-i18n="sec_vm">流畅度与读写缓冲</div>
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="tun_vm">系统内存与磁盘缓冲</h2>
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="t_wm">预留空闲内存水位 (10~500)</div>
-          <div class="item-desc" data-i18n="t_wm_d">数值越大越早提前腾出空闲内存，减少瞬时卡顿；过大则略降后台数（默认 50）。</div>
-          <input type="number" id="tun-wm" min="10" max="500" value="50" />
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="t_vfs">文件缓存回收倾向 (10~200)</div>
-          <div class="item-desc" data-i18n="t_vfs_d">数值越低越偏向保留常用文件目录缓存，应用二次冷启更快（默认 60）。</div>
-          <input type="number" id="tun-vfs" min="10" max="200" value="60" />
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="t_dr">写入缓冲上限 (%)</div>
-          <div class="item-desc" data-i18n="t_dr_d">允许暂存在内存中待写入存储的数据最大比例（默认 20）。</div>
-          <input type="number" id="tun-dr" min="5" max="60" value="20" />
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="t_dbr">后台开始落盘阈值 (%)</div>
-          <div class="item-desc" data-i18n="t_dbr_d">待写入数据达到该比例时开始在后台平滑写入存储，减少集中卡顿（默认 5）。</div>
-          <input type="number" id="tun-dbr" min="1" max="30" value="5" />
-        </div>
-
-        <div class="field-row">
-          <div class="item-title" data-i18n="t_cp">后台主动内存整理强度 (0~100)</div>
-          <div class="item-desc" data-i18n="t_cp_d">设为 0 可关闭后台频繁整理碎片，降低日常待机耗电与掉帧（默认 0）。</div>
-          <input type="number" id="tun-cp" min="0" max="100" value="0" />
-        </div>
-
-        <div class="item-row">
-          <label class="item-text" for="tun-sync">
-            <div class="item-title" data-i18n="deep_sleep_sync">深度休眠投票释放（重启生效）</div>
-            <div class="item-desc" data-i18n="deep_sleep_sync_d">开机完成 45 秒后，通过 state_synced 释放选定设备的启动投票。重启生效。</div>
-          </label>
-          <input type="checkbox" class="toggle" id="tun-sync" checked />
-        </div>
-
-        <div class="item-row">
-          <label class="item-text" for="tun-art">
-            <div class="item-title" data-i18n="art_isa_opt">Oryon ART 指令集加速（重启生效）</div>
-            <div class="item-desc" data-i18n="art_isa_opt_d">为 ART 启用 LSE、CRC、FP16 和 DotProd。重启生效。</div>
-          </label>
-          <input type="checkbox" class="toggle" id="tun-art" checked />
-        </div>
-
-        <div class="item-row">
-          <label class="item-text" for="tun-ptshare">
-            <div class="item-title" data-i18n="ptshare_auto">PTShare 自动页表共享（立即生效）</div>
-            <div class="item-desc" data-i18n="ptshare_auto_d">自动共享跨进程只读映射的末级页表，节省内存并降低缺页开销。</div>
-          </label>
-          <input type="checkbox" class="toggle" id="tun-ptshare" checked />
-        </div>
-
-        <p class="card-sub" style="margin:10px 0 0;" data-i18n="tun_scope_note">“保存并应用”立即应用 memcomp 数值、VM 与 PTShare（深度休眠与 ART 需重启生效），不影响 WALT 档位或 memcomp 算法；“恢复默认”会重置上述调优与 WALT 为默认，不影响启动压缩算法选择。</p>
-
-        <div class="btn-row">
-          <button class="btn primary" id="btn-tun-save" data-i18n="save_apply">保存并应用</button>
-          <button class="btn" id="btn-tun-reset" data-i18n="reset_default">恢复默认</button>
-        </div>
-      </div>
-
-      <div class="section-label" data-i18n="sec_sleep">休眠同步与深睡实测</div>
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="sleep_title">休眠同步与深睡状态</h2>
-          <span class="pill muted" id="sleep-eff-pill">--</span>
-        </div>
-        <p class="card-sub" data-i18n="sleep_sub">state_synced 13 项同步仅代表启动代理投票释放前提，不代表已进入硬件深睡；AOSD 为开机累计硬件深睡记录（不代表本次息屏），内核挂起 (suspend) 与 CXSD 均独立展示。</p>
-        <div class="kv-list">
-          <div class="kv"><span data-i18n="sleep_sync_label">投票同步 (state_synced)</span><strong id="sleep-sync-val">--</strong></div>
-          <div class="kv"><span data-i18n="sleep_aosd_label">硬件深睡累计 (AOSD)</span><strong id="sleep-aosd-val" class="mono">--</strong></div>
-          <div class="kv"><span data-i18n="sleep_cxsd_label">CX 休眠累计 (CXSD)</span><strong id="sleep-cxsd-val" class="mono">--</strong></div>
-          <div class="kv"><span data-i18n="sleep_susp_label">内核挂起 (suspend)</span><strong id="sleep-susp-val" class="mono">--</strong></div>
-        </div>
-        <div class="live-meta mono" id="sleep-detail-box">--</div>
-        <div class="btn-row">
-          <button class="btn" id="btn-sleep-refresh" data-i18n="sleep_refresh">刷新休眠状态</button>
-        </div>
-      </div>
-
-      <div class="section-label" data-i18n="sec_logs">运行记录与日志</div>
-      <div class="card">
-        <div class="card-head">
-          <h2 data-i18n="log_title">模块运行日志</h2>
-          <span class="pill" id="log-path">data/logs</span>
-        </div>
-        <div class="log-box" id="log-box">暂无日志</div>
-        <div class="btn-row">
-          <button class="btn" id="btn-log-refresh" data-i18n="refresh_log">刷新日志</button>
-          <button class="btn primary" id="btn-log-export" data-i18n="export_log">导出日志</button>
-          <button class="btn danger" id="btn-log-clear" data-i18n="clear_log">清空日志</button>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <div class="tabbar-wrap">
-    <nav class="tabbar">
-      <button class="tab-btn active" data-tab="overview">
+    <nav class="nav" role="tablist">
+      <button type="button" class="nav-btn on" data-page="home">
         <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
-        <span data-i18n="tab_overview">总览</span>
+        <span data-i18n="nav_home">仪表</span>
       </button>
-      <button class="tab-btn" data-tab="charging">
+      <button type="button" class="nav-btn" data-page="perf">
+        <svg viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+        <span data-i18n="nav_perf">性能</span>
+      </button>
+      <button type="button" class="nav-btn" data-page="chg">
         <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-        <span data-i18n="tab_charging">快充</span>
+        <span data-i18n="nav_chg">充电</span>
       </button>
-      <button class="tab-btn" data-tab="uvctl">
+      <button type="button" class="nav-btn" data-page="batt">
         <svg viewBox="0 0 24 24"><rect x="2" y="7" width="18" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/></svg>
-        <span data-i18n="tab_uvctl">解容</span>
-      </button>
-      <button class="tab-btn" data-tab="tuning">
-        <svg viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-        <span data-i18n="tab_tuning">调优</span>
+        <span data-i18n="nav_batt">电池</span>
       </button>
     </nav>
   </div>
 
-  <!-- COUI Bottom Sheet for uvctl mode picker -->
-  <div class="sheet-scrim" id="mode-scrim"></div>
-  <div class="coui-sheet" id="mode-sheet">
-    <div class="sheet-handle"></div>
-    <h3 class="sheet-title" data-i18n="uv_mode">选择工作模式</h3>
-    <button type="button" class="sheet-opt" data-val="a1">
-      <div>
-        <div class="sheet-opt-t" data-i18n="m_a1_t">温和软件模式（推荐）</div>
-        <div class="sheet-opt-d" data-i18n="m_a1_d">仅调整软件关机电压门槛，零芯片写入、卸载无残留。</div>
-      </div>
-      <span class="sheet-check"></span>
-    </button>
-    <button type="button" class="sheet-opt" data-val="a2">
-      <div>
-        <div class="sheet-opt-t" data-i18n="m_a2_t">去锁容模式</div>
-        <div class="sheet-opt-d" data-i18n="m_a2_d">恢复出厂 0 循环关机电压门槛，解除高循环后的渐进锁容。</div>
-      </div>
-      <span class="sheet-check"></span>
-    </button>
-    <button type="button" class="sheet-opt" data-val="b">
-      <div>
-        <div class="sheet-opt-t" data-i18n="m_b_t">深度解容模式（一加 13 专用）</div>
-        <div class="sheet-opt-d" data-i18n="m_b_d">B 模式会加载专用驱动，可能写入电量计。卸载或切换内核前请先恢复原厂。</div>
-      </div>
-      <span class="sheet-check"></span>
-    </button>
+  <div class="scrim" id="scrim"></div>
+  <div class="sheet" id="sheet">
+    <div class="sheet-h"></div>
+    <div id="sheet-list" style="max-height:55vh;overflow-y:auto;"></div>
   </div>
-
-  <!-- COUI Bottom Sheet for charge session history picker -->
-  <div class="sheet-scrim" id="sess-scrim"></div>
-  <div class="coui-sheet" id="sess-sheet">
-    <div class="sheet-handle"></div>
-    <h3 class="sheet-title" data-i18n="pick_session">选择充电记录</h3>
-    <div id="sess-list" style="max-height:55vh;overflow-y:auto;"></div>
-  </div>
-
-  <div id="toast" class="toast"></div>
+  <div class="toast" id="toast"></div>
   <script src="app.js"></script>
 </body>
 </html>

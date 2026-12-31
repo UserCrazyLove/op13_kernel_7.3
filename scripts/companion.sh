@@ -36,6 +36,17 @@ else
     [[ $release =~ ^6\.18\.[0-9]+-bushi\.love(-exp3)?$ ]] || { echo "Unexpected kernel: $release" >&2; exit 1; }
     charger=$ROOT/out/boot/stage/rd/lib/modules/oplus_chg_v2.ko
 fi
+if [[ ${OP13_POWER_TARGET:-exp3} != exp3 ]]; then
+    . "$ROOT/scripts/build_mode_7311.sh"
+    op13_require_kernel
+    if [[ $OP13_POWER_TARGET == release ]]; then
+        op13_require_mode "$ROOT/out/boot-release/config-release"
+        op13_require_stage "$ROOT/out/boot-release"
+    else
+        op13_require_mode "$ROOT/out/boot-test4b/config-ksu2"
+        op13_require_stage "$ROOT/out/boot-test4b"
+    fi
+fi
 test -s "$charger" && test -s "$O/Module.symvers" || { echo 'Build boot-full.img first' >&2; exit 1; }
 for config in KPROBES KALLSYMS MODULES MODVERSIONS; do
     grep -qx "CONFIG_$config=y" "$O/.config" || { echo "Missing CONFIG_$config" >&2; exit 1; }

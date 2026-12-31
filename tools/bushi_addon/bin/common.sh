@@ -48,6 +48,14 @@ conflict() {
     return 1
 }
 
+# v2.5.0 checks MODULES_ROOT/uvctl for a sibling owner, including during
+# service restarts and uninstall. The addon keeps both controllers nested.
+cvchg_env() {
+    export MODULES_ROOT="${MODDIR%/*}" CONF="$MODDIR/cvchg.conf" LOG_DIR="$MODDIR/logs"
+    if [ "$1" = webui ]; then shift; fi
+    sh "$MODULES_ROOT/bin/cvchg_guard.sh" "$CONF" "$@"
+}
+
 # Use the same environment as the pinned standalone launchers.
 companion() (
     part=$1
@@ -57,7 +65,7 @@ companion() (
     unset CONF LOG_DIR
     cd "$MODDIR" || exit 1
     if [ "$part" = cvchg ]; then
-        export CONF="$MODDIR/cvchg.conf" LOG_DIR="$MODDIR/logs"
+        cvchg_env "$@" || exit 1
     fi
     exec "$MODDIR/bin/$part" "$@"
 )
@@ -96,7 +104,11 @@ boot_companion_exec() {
     export MODDIR
     unset CONF LOG_DIR
     if [ "$part" = cvchg ]; then
-        export CONF="$MODDIR/cvchg.conf" LOG_DIR="$MODDIR/logs"
+        if ! cvchg_env "$event"; then
+            LOG_DIR="$log_dir"
+            klog "$event: cvchg 暂停，请检查配置及驱动 ABI，升级后请完整重启"
+            return 1
+        fi
     fi
     exec "$MODDIR/bin/$part" "$event" >/dev/null 2>&1
     LOG_DIR="$log_dir"

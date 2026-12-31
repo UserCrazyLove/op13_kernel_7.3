@@ -146,6 +146,18 @@ index a3b6e8e..2df81be 100644
  	} else {
  		chg_err("Failed to get soc alarm-timer");
  	}
+diff --git a/vendor/oplus/kernel/charger/bazel/v2/mms/oplus_msg_filter.c b/vendor/oplus/kernel/charger/bazel/v2/mms/oplus_msg_filter.c
+--- a/vendor/oplus/kernel/charger/bazel/v2/mms/oplus_msg_filter.c
++++ b/vendor/oplus/kernel/charger/bazel/v2/mms/oplus_msg_filter.c
+@@ -234,7 +234,7 @@
+ 			return 0;
+ 		if ((running_time + grace_period_jiffies) < filter->dead_zone_jiffies)
+ 			grace_period_jiffies = filter->dead_zone_jiffies - running_time;
+-		mod_delayed_work(system_wq, &queue->update_work, grace_period_jiffies);
++		mod_delayed_work(system_percpu_wq, &queue->update_work, grace_period_jiffies);
+ 	} else {
+ 		if (running_time + grace_period_jiffies > filter->max_delay_jiffies)
+ 			grace_period_jiffies = filter->max_delay_jiffies - running_time;
 diff --git a/vendor/oplus/kernel/charger/bazel/v2/monitor/oplus_chg_track.c b/vendor/oplus/kernel/charger/bazel/v2/monitor/oplus_chg_track.c
 index 76118e3..af4333b 100755
 --- a/vendor/oplus/kernel/charger/bazel/v2/monitor/oplus_chg_track.c
@@ -637,6 +649,18 @@ index b1ae11b..d90ce12 100644
  		chg_info("bcc_debug_buf:%s, temp_buf:%s\n",
  			 bcc_debug_buf, temp_buf);
  		return ret;
+diff --git a/vendor/oplus/kernel/charger/bazel/v2/ufcs/ufcs_policy_engine.c b/vendor/oplus/kernel/charger/bazel/v2/ufcs/ufcs_policy_engine.c
+--- a/vendor/oplus/kernel/charger/bazel/v2/ufcs/ufcs_policy_engine.c
++++ b/vendor/oplus/kernel/charger/bazel/v2/ufcs/ufcs_policy_engine.c
+@@ -1368,7 +1368,7 @@ static int ufcs_sm_task(void *arg)
+ #endif
+ 
+ 	while (!kthread_should_stop()) {
+-		wait_event(class->sm_wq, class->sm_task_wakeup);
++		wait_event_idle(class->sm_wq, class->sm_task_wakeup);
+ 		class->sm_task_wakeup = false;
+ retry:
+ 		event = ufcs_get_next_event(class);
 diff --git a/vendor/oplus/kernel/cpu/thermal/Kbuild b/vendor/oplus/kernel/cpu/thermal/Kbuild
 new file mode 100644
 index 0000000..426ca17
@@ -3052,6 +3076,18 @@ index d38cdfd..480f783 100644
  		sizeof(ipa3_qmi_ctx->server_sq),
  		0);
  
+diff --git a/vendor/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ipa.c b/vendor/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ipa.c
+--- a/vendor/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ipa.c
++++ b/vendor/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ipa.c
+@@ -58,7 +58,7 @@
+ #define WWAN_DATA_LEN 9216
+ #define HEADROOM_FOR_QMAP   8 /* for mux header */
+ #define TAILROOM            0 /* for padding by mux layer */
+-#define MAX_NUM_OF_MUX_CHANNEL  15 /* max mux channels */
++#define MAX_NUM_OF_MUX_CHANNEL  32 /* max mux channels */
+ #define UL_FILTER_RULE_HANDLE_START 69
+ 
+ #define IPA_WWAN_DEV_NAME "rmnet_ipa%d"
 diff --git a/vendor/qcom/opensource/datarmnet-ext/mem/rmnet_mem_main.c b/vendor/qcom/opensource/datarmnet-ext/mem/rmnet_mem_main.c
 index bc0a58e..7f53fb6 100644
 --- a/vendor/qcom/opensource/datarmnet-ext/mem/rmnet_mem_main.c

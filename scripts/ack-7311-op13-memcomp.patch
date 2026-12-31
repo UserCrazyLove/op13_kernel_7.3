@@ -1031,7 +1031,7 @@ new file mode 100644
 index 000000000..b4468d25c
 --- /dev/null
 +++ b/mm/memcomp.c
-@@ -0,0 +1,4193 @@
+@@ -0,0 +1,4273 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * memcomp - direct in-memory compression for reclaimed pages.
@@ -4470,7 +4470,7 @@ index 000000000..b4468d25c
 +	 * The worker looks up only its selected name under the mutex, so
 +	 * neither a fallback name change nor the event's lifetime can race.
 +	 */
-+	mod_delayed_work(system_unbound_wq, &select->work, 0);
++	mod_delayed_work(system_dfl_wq, &select->work, 0);
 +	return NOTIFY_OK;
 +}
 +
@@ -4491,7 +4491,7 @@ index 000000000..b4468d25c
 +	if (crypto_has_acomp(select->compressor, 0, CRYPTO_ALG_ASYNC) != 1) {
 +		if (time_before(now, select->deadline)) {
 +			/* Not mod_: a registration may have asked for sooner. */
-+			queue_delayed_work(system_unbound_wq, &select->work,
++			queue_delayed_work(system_dfl_wq, &select->work,
 +					   select->deadline - now);
 +			goto out;
 +		}
@@ -4543,22 +4543,102 @@ index 000000000..b4468d25c
 + * the OnePlus 13 ran over its zram (dropped with it):
 + *
 + * - kswapd and direct reclaim take different swappiness: kswapd compresses
-+ *   anon eagerly in the background (160), a task reclaiming for itself
-+ *   prefers file pages (60), as zram_opt set them.
++ *   anon eagerly in the background, while a task reclaiming for itself
++ *   prefers file pages.
 + * - zram_opt stopped anon reclaim when the zram device was nearly full.
 + *   memcomp has no device size, so the same stop is a cap on the logical
-+ *   bytes it holds, as a share of RAM: 75%, the 11 GB zram of a 15 GB phone.
++ *   bytes it holds, as a share of RAM.
++ * - Defaults scale by totalram_pages() MiB at boot (<=13312: 140/50/85,
++ *   <=19456: 120/45/75, >19456: 90/35/60) unless overridden on the kernel
++ *   command line; all three remain writable at runtime via sysfs.
 + * - RT and deadline tasks are not throttled in direct reclaim (zram_opt also
 + *   exempted OnePlus' UX tasks, which only its scheduler module can tell).
 + *
 + * All three are module parameters of memcomp (/sys/module/memcomp/parameters).
 + */
-+static int memcomp_kswapd_swappiness = 160;
-+module_param_named(kswapd_swappiness, memcomp_kswapd_swappiness, int, 0644);
-+static int memcomp_direct_swappiness = 60;
-+module_param_named(direct_swappiness, memcomp_direct_swappiness, int, 0644);
++static int memcomp_kswapd_swappiness = 120;
++static int memcomp_direct_swappiness = 45;
 +static unsigned int memcomp_max_stored_pct = 75;
-+module_param_named(max_stored_pct, memcomp_max_stored_pct, uint, 0644);
++static bool memcomp_kswapd_swappiness_set;
++static bool memcomp_direct_swappiness_set;
++static bool memcomp_max_stored_pct_set;
++
++static int memcomp_param_set_int(const char *val, const struct kernel_param *kp)
++{
++	int ret = param_set_int(val, kp);
++
++	if (!ret) {
++		if (kp->arg == &memcomp_kswapd_swappiness)
++			WRITE_ONCE(memcomp_kswapd_swappiness_set, true);
++		else if (kp->arg == &memcomp_direct_swappiness)
++			WRITE_ONCE(memcomp_direct_swappiness_set, true);
++	}
++	return ret;
++}
++
++static const struct kernel_param_ops memcomp_param_ops_int = {
++	.set = memcomp_param_set_int,
++	.get = param_get_int,
++};
++
++static int memcomp_param_set_uint(const char *val,
++				  const struct kernel_param *kp)
++{
++	int ret = param_set_uint(val, kp);
++
++	if (!ret && kp->arg == &memcomp_max_stored_pct)
++		WRITE_ONCE(memcomp_max_stored_pct_set, true);
++	return ret;
++}
++
++static const struct kernel_param_ops memcomp_param_ops_uint = {
++	.set = memcomp_param_set_uint,
++	.get = param_get_uint,
++};
++
++module_param_cb(kswapd_swappiness, &memcomp_param_ops_int,
++		&memcomp_kswapd_swappiness, 0644);
++module_param_cb(direct_swappiness, &memcomp_param_ops_int,
++		&memcomp_direct_swappiness, 0644);
++module_param_cb(max_stored_pct, &memcomp_param_ops_uint,
++		&memcomp_max_stored_pct, 0644);
++
++static int __init memcomp_policy_init(void)
++{
++	u64 ram_mib = ((u64)totalram_pages() << PAGE_SHIFT) >> 20;
++	int kswapd_def;
++	int direct_def;
++	unsigned int max_pct_def;
++
++	if (ram_mib <= 13312) {
++		kswapd_def = 140;
++		direct_def = 50;
++		max_pct_def = 85;
++	} else if (ram_mib <= 19456) {
++		kswapd_def = 120;
++		direct_def = 45;
++		max_pct_def = 75;
++	} else {
++		kswapd_def = 90;
++		direct_def = 35;
++		max_pct_def = 60;
++	}
++
++	if (!READ_ONCE(memcomp_kswapd_swappiness_set))
++		WRITE_ONCE(memcomp_kswapd_swappiness, kswapd_def);
++	if (!READ_ONCE(memcomp_direct_swappiness_set))
++		WRITE_ONCE(memcomp_direct_swappiness, direct_def);
++	if (!READ_ONCE(memcomp_max_stored_pct_set))
++		WRITE_ONCE(memcomp_max_stored_pct, max_pct_def);
++
++	pr_info("policy: ram=%lluMiB kswapd_swappiness=%d direct_swappiness=%d max_stored_pct=%u\n",
++		ram_mib,
++		READ_ONCE(memcomp_kswapd_swappiness),
++		READ_ONCE(memcomp_direct_swappiness),
++		READ_ONCE(memcomp_max_stored_pct));
++	return 0;
++}
++core_initcall(memcomp_policy_init);
 +
 +void memcomp_tune_swappiness(int *swappiness)
 +{
@@ -13812,7 +13892,7 @@ index 000000000..1379e0dd5
 +
 +static void mc16_queue_aging(unsigned long delay)
 +{
-+	mod_delayed_work(system_unbound_wq, &mc16_retained_aging, delay);
++	mod_delayed_work(system_dfl_wq, &mc16_retained_aging, delay);
 +}
 +
 +static void mc16_schedule_aging(void)

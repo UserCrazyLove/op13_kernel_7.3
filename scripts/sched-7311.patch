@@ -3162,16 +3162,17 @@ diff --git a/hmbird/hmbird_dfx.c b/hmbird/hmbird_dfx.c
 diff --git a/hmbird/hmbird_kfunc.c b/hmbird/hmbird_kfunc.c
 --- a/hmbird/hmbird_kfunc.c
 +++ b/hmbird/hmbird_kfunc.c
-@@ -8,7 +8,7 @@
+@@ -8,7 +8,8 @@
  #include <linux/err.h>
  #include <linux/mmu_context.h>
  #include <linux/jiffies.h>
++#include <linux/irq_work.h>
 -#include "../kernel/sched/sched.h"
 +#include <kernel/sched/sched.h>
  #include <linux/kprobes.h>
  #include "hmbird_CameraScene/hmbird_CameraScene.h"
  #include "hmbird_CameraScene/hmbird_CameraBoost.h"
-@@ -24,14 +24,6 @@
+@@ -24,14 +25,6 @@
  
  extern bool test_task_ux(struct task_struct *task);
  extern unsigned int hmbird_bpf_log_level;
@@ -3186,7 +3187,59 @@ diff --git a/hmbird/hmbird_kfunc.c b/hmbird/hmbird_kfunc.c
  __bpf_kfunc_start_defs();
  
  __bpf_kfunc unsigned int hb_bpf_hmbird_bpf_log_level(void)
-@@ -147,17 +139,10 @@
+@@ -113,20 +106,47 @@
+ 	return (cpu >= 0 && cpu < nr_cpu_ids && cpu_possible(cpu));
+ }
+ 
++/*
++ * Both tracing and sched_ext can call us with an rq lock already held.
++ * Run the notification on the local CPU after IRQs can be delivered,
++ * taking the rq lock in a fresh context and merging pending flags.
++ */
++static DEFINE_PER_CPU(unsigned int, hb_cpuperf_flags);
++
++static void hb_cpuperf_update(struct irq_work *work)
++{
++	struct rq *rq = this_rq();
++	struct rq_flags rf;
++	unsigned int flags = this_cpu_xchg(hb_cpuperf_flags, 0);
++
++	rq_lock_irqsave(rq, &rf);
++	update_rq_clock(rq);
++	cpufreq_update_util(rq, flags);
++	rq_unlock_irqrestore(rq, &rf);
++}
++
++static DEFINE_PER_CPU(struct irq_work, hb_cpuperf_work) =
++	IRQ_WORK_INIT_HARD(hb_cpuperf_update);
++
+ __bpf_kfunc void hb_bpf_cpuperf_set(int cpu, u32 perf, unsigned int flags)
+ {
+ 	struct rq *rq;
++	unsigned long irqflags;
++
+ 	if (!ops_cpu_valid(cpu)) {
+ 		HMBIRD_ERR("Invalid cpu[%d] from scx_bpf_update_freq", cpu);
+ 		return;
+ 	}
+ 
+ 	rq = cpu_rq(cpu);
+-	rq->scx.cpuperf_target = perf;
++	WRITE_ONCE(rq->scx.cpuperf_target, perf);
+ 
+-	rcu_read_lock_sched_notrace();
+-	cpufreq_update_util(rq, flags);
+-	rcu_read_unlock_sched_notrace();
++	local_irq_save(irqflags);
++	if (cpu == smp_processor_id()) {
++		this_cpu_or(hb_cpuperf_flags, flags);
++		irq_work_queue(this_cpu_ptr(&hb_cpuperf_work));
++	}
++	local_irq_restore(irqflags);
+ }
+ 
+ __bpf_kfunc int hb_bpf_task_prio_type(struct task_struct *p)
+@@ -147,17 +167,10 @@
  	per_cpu(hb_lpm_disallow_jiffies, cpu) = get_jiffies_64();
  }
  
@@ -3208,7 +3261,7 @@ diff --git a/hmbird/hmbird_kfunc.c b/hmbird/hmbird_kfunc.c
  }
  
  __bpf_kfunc struct task_struct *hb_bpf_dsq_next_task(struct scx_dispatch_q *dsq, struct task_struct *cur)
-@@ -177,12 +162,12 @@
+@@ -177,12 +190,12 @@
  		list_node = &dsq->list;
  	}
  
@@ -3227,7 +3280,18 @@ diff --git a/hmbird/hmbird_kfunc.c b/hmbird/hmbird_kfunc.c
  
  	return container_of(dsq_lnode, struct task_struct, scx.dsq_list);
  }
-@@ -329,10 +314,8 @@
+@@ -238,6 +251,10 @@
+ 
+ __bpf_kfunc int hb_bpf_set_cpus_allowed_ptr(struct task_struct *p, const struct cpumask *new_mask)
+ {
++	if (p == current && is_migration_disabled(p) &&
++	    !cpumask_test_cpu(task_cpu(p), new_mask))
++		return -EBUSY;
++
+ 	return set_cpus_allowed_ptr(p, new_mask);
+ }
+ 
+@@ -329,10 +346,8 @@
  __bpf_kfunc void hb_bpf_hmbird_II_init_deinit(bool init)
  {
  	if (init) {
@@ -3238,7 +3302,7 @@ diff --git a/hmbird/hmbird_kfunc.c b/hmbird/hmbird_kfunc.c
  		hmbird_enable = 0;
  	}
  }
-@@ -439,9 +422,9 @@
+@@ -439,9 +454,9 @@
  BTF_ID_FLAGS(func, hb_bpf_disallow_run_rq);
  
  /* hmbird II bpf kfunc interface */
@@ -3251,7 +3315,7 @@ diff --git a/hmbird/hmbird_kfunc.c b/hmbird/hmbird_kfunc.c
  BTF_ID_FLAGS(func, hb_bpf_topology_cluster_id);
  BTF_ID_FLAGS(func, hb_bpf_task_sched_prop);
  BTF_ID_FLAGS(func, hb_bpf_sched_prop_update_masked);
-@@ -485,17 +468,12 @@
+@@ -485,17 +500,12 @@
  	.set = &hmbird_kfunc_ids_any,
  };
  

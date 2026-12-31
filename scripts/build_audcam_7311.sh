@@ -16,7 +16,14 @@ S=$SOC_WORK/soc
 OUT=${AUDCAM_OUT:-$K/out/audcam-dev}
 L=${AUDCAM_LOG:-$OUT/logs}
 OBJ=$OUT/obj
+. "$K/scripts/build_mode_7311.sh"
 mkdir -p "$L" "$OBJ"
+if [[ ${VARIANT:-} == release || ${VARIANT:-} == test4 || ${VARIANT:-} == test4b ]]; then
+    op13_require_kernel
+    op13_require_stage "$SOC_WORK"
+    op13_require_stage "$VENDOR_WORK/logs"
+    op13_gki_identity > "$L/op13-gki.id"
+fi
 
 export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib LC_ALL=C.UTF-8

@@ -36,7 +36,12 @@ LATE = ["oplus_bsp_synaptics_tcm2"]
 # no chip probes, unregisters it there: driver_detach() then waits for all background probes, its
 # own included, for good (test-55: the first stage stuck, a kworker in cnss_pci_init ->
 # pci_unregister_driver -> async_synchronize_full). Stock loads it without the option.
-SYNC = {"cnss2"}
+SYNC = {"cnss2", "oplus_bsp_midas"}
+# PJZ110 is the physical host. The KVM guest clock requires a guest service
+# that is absent here. Keep ptp and pps_core in the normal dependency graph.
+ON_DEMAND = {"ptp_kvm"}
+# FunctionFS logging locates its target by name, not by an imported symbol.
+PROBE_TARGET = {"f_fs_ipc_log": "usb_f_fs"}
 # AFTER: a module loaded after another, whatever list the phone has either in. The kernel's zram and
 # OnePlus' hybridswap zram (its own zram driver) claim the same CPU hotplug state and zram-control
 # class: the first to load is the phone's zram, the other one's init gives up. The phone has
@@ -72,17 +77,33 @@ def main(argv):
     bringup = {canon(l) for l in open(bh) if l.strip() and not l.startswith("#")} if os.path.isfile(bh) else set()
     held_full = (new & bringup) if not hold else set()
     late_names = set(LATE) | new
-    have = {canon(f): f for f in os.listdir(rd) if f.endswith(".ko")}
+    builtin = {canon(m) for m in read_list(f"{rd}/modules.builtin")}
+    have = {}
+    for f in sorted(os.listdir(rd)):
+        if not f.endswith(".ko"):
+            continue
+        k = canon(f)
+        if k in have:
+            raise SystemExit(f"duplicate module name: {have[k]} and {f}")
+        if k not in builtin:
+            have[k] = f
     blocked = {canon(line.split()[1]) for line in read_list(f"{stock}/modules.blocklist")
                if line.startswith("blocklist ")}
     deps = {}
     for line in open(f"{rd}/modules.dep"):
         m, _, d = line.strip().partition(":")
-        deps[os.path.basename(m)] = [os.path.basename(x) for x in d.split()]
+        deps[os.path.basename(m)] = [os.path.basename(x) for x in d.split() if canon(x) not in builtin]
+    for name, target in PROBE_TARGET.items():
+        if name in have and target in have and target not in blocked:
+            deps.setdefault(have[name], []).append(have[target])
 
     first, missing_first = [], []
+    seen = set()
     for n in read_list(f"{stock}/first_stage.load"):
         k = canon(n)
+        if k in seen or k in builtin or k in ON_DEMAND or k in blocked:
+            continue
+        seen.add(k)
         (first if k in have else missing_first).append(have.get(k, n))
     moved = [m for m in first if canon(m) in new]
     first = [m for m in first if canon(m) != "k618_load" and canon(m) not in new]
@@ -107,6 +128,9 @@ def main(argv):
     for lst in ("vendor_dlkm.load", "system_dlkm.load"):
         for n in read_list(f"{stock}/{lst}"):
             k = canon(n)
+            if k in builtin or k in ON_DEMAND or k in seen:
+                continue
+            seen.add(k)
             if k not in have:
                 if k not in nosrc:
                     missing_second.append(os.path.basename(n))

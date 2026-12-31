@@ -6,6 +6,10 @@ ROOT=$PWD
 C=$ROOT/src/common-test4-mc
 O=$ROOT/out/gki-7311-release
 [[ $# == 5 ]] || { echo 'usage: build_sched_7311.sh K SOC_WORK MEDIA_WORK VENDOR_WORK AUDCAM_WORK' >&2; exit 2; }
+. "$ROOT/scripts/build_mode_7311.sh"
+op13_require_kernel
+op13_require_stage "$2"
+op13_require_stage "$5/logs"
 K=$(realpath "$1")
 S=$(realpath "$2/soc")
 CONF=$(realpath "$4/vendor/soc-autoconf.h")

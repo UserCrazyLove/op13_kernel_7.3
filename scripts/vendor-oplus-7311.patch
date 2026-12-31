@@ -1,0 +1,2168 @@
+OP13 SM8750 vendor modules for the 7.3.11 GKI
+Based on OnePlusOSS mods8750 d50b305f7da9e14715a25120a4ac7b1a4b8b97c3.
+VNET peer ABI, lower device lifetime and Midas leader handling adapted from
+palazik/op13_kernel_6.18 16a07c0ec (Goldzxcbug/pad2p_kernel_6.18).
+Waker proc allocation follows cd242ce14 (JlANBA/op13_kernel_6.18).
+
+--- /dev/null
++++ b/Kbuild
+@@ -0,0 +1,10 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-m += oplus_network_vnet.o oplus_bsp_waker_identify.o
++oplus_network_vnet-y := network/oplus_vnet/oplus_vnet.o
++oplus_bsp_waker_identify-y := cpu/waker_identify/waker_identify.o
++
++obj-m += oplus_bsp_midas.o
++oplus_bsp_midas-y := cpu/midas/v1_gki/midas_dev.o \
++	cpu/midas/v1_gki/midas_ioctl.o cpu/midas/v1_gki/midas_module.o \
++	cpu/midas/v1_gki/binder_stats_dev.o
++ccflags-y += -DCONFIG_OPLUS_FEATURE_MIDAS_GKI=1 -DCONFIG_OPLUS_FEATURE_BINDER_STATS_ENABLE=1
+--- a/network/oplus_vnet/oplus_vnet.c
++++ b/network/oplus_vnet/oplus_vnet.c
+@@ -25,8 +25,12 @@
+ #include <linux/netfilter_ipv6.h>
+ #include <linux/skbuff.h>
+ #include <linux/spinlock.h>
+-
+-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0))
++#include <net/addrconf.h>
++#include <net/ipv6.h>
++#include <net/neighbour.h>
++#include <net/neighbour_tables.h>
++#include <net/rtnetlink.h>
++
+ static int s_debug = 0;
+ static int s_enable = 1;
+ 
+@@ -50,232 +54,96 @@
+ 	IFLA_OVNET_UNSPEC,
+ 	IFLA_OVNET_BIND,
+ 	IFLA_OVNET_PEER,
++	IFLA_OVNET_PEER_V6,
+ 	__IFLA_OVNET_MAX,
+ };
+ 
+ #define IFLA_OVNET_MAX (__IFLA_OVNET_MAX - 1)
+ 
+-#define VIRTUAL_NET_MAX 16
+-
+-struct ovnet_dev_private {
+-	u32 bind_if;
+-	u32 peer_ip;
+-	struct net_device *bind_dev;
+-	struct nf_hook_ops nf_ops;
+-};
+-
+-struct ovnet_if_kv {
+-	u32 ovnet_if;
+-	u32 org_if;
+-};
+-
+-static struct ovnet_if_kv s_if_map[VIRTUAL_NET_MAX];
+-static int s_used_count = 0;
+-static spinlock_t s_if_lock;
+-
+-static int get_ovnet_if_by_org(u32 org_if, u32 *ovnet_if)
+-{
+-	int i = 0;
+-
+-	if (org_if <= 0) {
+-		return -1;
+-	}
+-
+-	spin_lock(&s_if_lock);
+-	for (i = 0; i < VIRTUAL_NET_MAX; i++) {
+-		if (s_if_map[i].org_if == org_if) {
+-			*ovnet_if = s_if_map[i].ovnet_if;
+-			spin_unlock(&s_if_lock);
+-			return 0;
+-		}
+-	}
+-	spin_unlock(&s_if_lock);
+-
+-	return -1;
+-}
+-
+-
+-static int __attribute__((unused)) get_org_if_by_ovnet_if(u32 ovnet_if, u32 *org_if)
+-{
+-	int i = 0;
+-
+-	if (ovnet_if <= 0) {
+-		return -1;
+-	}
+-
+-	spin_lock(&s_if_lock);
+-	for (i = 0; i < VIRTUAL_NET_MAX; i++) {
+-		if (s_if_map[i].ovnet_if == ovnet_if) {
+-			*org_if = s_if_map[i].org_if;
+-			spin_unlock(&s_if_lock);
+-			return 0;
+-		}
+-	}
+-	spin_unlock(&s_if_lock);
+-
+-	return -1;
+-}
+-
+-static int update_ovnet_org_if(u32 org_if, u32 ovnet_if)
+-{
+-	int ret = -1;
+-	int i = 0;
+-	int first_usable = -1;
+-
+-	spin_lock(&s_if_lock);
+-	for (i = 0; i < VIRTUAL_NET_MAX; i++) {
+-		if (s_if_map[i].ovnet_if == 0) {
+-			if (first_usable == -1) {
+-				first_usable = i;
+-			}
+-		} else if (s_if_map[i].ovnet_if == ovnet_if) {
+-			if (s_if_map[i].org_if != org_if) {
+-				logk("ifmap update!!! ");
+-				s_if_map[i].org_if = org_if;
+-			} else {
+-				logk("ifmap not update!!! ");
+-			}
+-			spin_unlock(&s_if_lock);
+-			return 0;
+-		} else if (s_if_map[i].org_if == org_if) {
+-			if (s_if_map[i].ovnet_if != ovnet_if) {
+-				logk("ifmap 2 update!!! ");
+-				s_if_map[i].ovnet_if = ovnet_if;
+-			} else {
+-				logk("ifmap 2 not update!!! ");
+-			}
+-			spin_unlock(&s_if_lock);
+-			return 0;
+-		}
+-	}
+-
+-	if (first_usable != -1) {
+-		s_if_map[first_usable].ovnet_if = ovnet_if;
+-		s_if_map[first_usable].org_if = org_if;
+-		s_used_count++;
+-		ret = 0;
+-	} else {
+-		logk("unavailable position for new key-value");
+-	}
+-
+-	spin_unlock(&s_if_lock);
+-	return ret;
+-}
+-
+-static int __attribute__((unused)) del_if_map_by_org(u32 org_if)
+-{
+-	int i = 0;
+-
+-	spin_lock(&s_if_lock);
+-	for (i = 0; i < VIRTUAL_NET_MAX; i++) {
+-		if (s_if_map[i].org_if == org_if) {
+-			s_if_map[i].org_if = 0;
+-			s_if_map[i].ovnet_if = 0;
+-			s_used_count--;
+-			break;
+-		}
+-	}
+-
+-	spin_unlock(&s_if_lock);
+-	return 0;
+-}
+-
+-
+-static int del_if_map_by_ovnet(u32 ovnet_if)
+-{
+-	int i = 0;
+-
+-	spin_lock(&s_if_lock);
+-	for (i = 0; i < VIRTUAL_NET_MAX; i++) {
+-		if (s_if_map[i].ovnet_if == ovnet_if) {
+-			s_if_map[i].org_if = 0;
+-			s_if_map[i].ovnet_if = 0;
+-			s_used_count--;
+-			break;
+-		}
+-	}
+-
+-	spin_unlock(&s_if_lock);
+-	return 0;
+-}
+-
+-
+-static int check_is_local_skb(struct sk_buff *skb, int dir, u32 peerip)
+-{
+-	struct iphdr *iph = NULL;
+-	struct ipv6hdr *ipv6h = NULL;
+-	u32 mask = 0x00FFFFFF;
+-	/* struct udphdr *udph = NULL; */
+-
+-	if (skb->protocol == htons(ETH_P_IP)) {
+-		iph = ip_hdr(skb);
+-		if (!iph) {
+-			return 1;
+-		}
+-		if (dir) {
+-			if (((iph->daddr & mask) == (peerip & mask)) || (iph->daddr == 0xffffffff)) {
+-				return 1;
+-			}
+-		} else {
+-			if (((iph->saddr & mask) == (peerip & mask)) || (iph->saddr == 0) || (iph->daddr == 0xffffffff)) {
+-				return 1;
+-			}
+-		}
+-		return 0;
+-	} else if (skb->protocol == htons(ETH_P_IPV6)) {
+-		ipv6h = ipv6_hdr(skb);
+-		if (!ipv6h) {
+-			return 1;
+-		}
+-		/* TODO: need to check v6 addr? */
+-		return 1;
+-	} else {
+-		return 1;
+-	}
+-}
+-
+-
+-static unsigned int ovnet_dev_ingress_hook(void *priv, struct sk_buff *skb, const struct nf_hook_state *state)
+-{
+-	int ret = 0;
+-	int redirect_iif = 0;
+-	struct net_device *rediret_dev = NULL;
+-	struct ovnet_dev_private *private = NULL;
+-
+-	logi("cell_dev_ingress_hook enter!");
+-	if (!s_enable) {
+-		return NF_ACCEPT;
+-	}
+-
+-	ret = get_ovnet_if_by_org(skb->skb_iif, &redirect_iif);
+-	if (ret) {
+-		return NF_ACCEPT;
+-	}
+-
+-	rcu_read_lock();
+-	rediret_dev = dev_get_by_index_rcu(dev_net(skb->dev), redirect_iif);
+-	if (!rediret_dev) {
+-		rcu_read_unlock();
+-		logi("cannot find redirect device for %u", redirect_iif);
+-		return NF_ACCEPT;
+-	}
+-
+-	private = netdev_priv(rediret_dev);
+-	if (check_is_local_skb(skb, 0, private->peer_ip)) {
+-		logi("recv skb is local");
+-		rcu_read_unlock();
+-		return NF_ACCEPT;
+-	}
+-
+-	skb->dev = rediret_dev;
+-	skb->skb_iif = rediret_dev->ifindex;
+-	skb->dev->stats.rx_packets += 1;
+-	skb->dev->stats.rx_bytes += skb->len;
+-	rcu_read_unlock();
+-	ret = netif_receive_skb_core(skb);
+-	logi("netif_receive_skb_core return %d", ret);
+-
+-	return NF_STOLEN;
++struct ovnet_config {
++	struct net_device *lower;
++	__be32 peer;
++	struct in6_addr peer6;
++};
++
++struct ovnet_dev_private {
++	spinlock_t lock;
++	struct ovnet_config config;
++	struct nf_hook_ops nf_ops;
++};
++
++/* Copy both peers together. Hold RCU while using a snapshot's lower device. */
++static struct ovnet_config ovnet_snapshot(struct net_device *dev)
++{
++	struct ovnet_dev_private *priv = netdev_priv(dev);
++	struct ovnet_config config;
++
++	spin_lock_bh(&priv->lock);
++	config = priv->config;
++	spin_unlock_bh(&priv->lock);
++	return config;
++}
++
++static bool ovnet_local4(__be32 addr, __be32 peer)
++{
++	return !peer || !addr || addr == htonl(INADDR_BROADCAST) ||
++	       !((addr ^ peer) & htonl(0xffffff00));
++}
++
++/* The per-device hook identifies its ovnet directly, even after ifindex reuse. */
++static unsigned int ovnet_dev_ingress_hook(void *data, struct sk_buff *skb,
++					   const struct nf_hook_state *state)
++{
++	struct net_device *dev = data;
++	struct ovnet_config config;
++	struct sk_buff *rx = skb;
++	struct ipv6hdr v6, *ip6;
++	struct iphdr v4, *ip;
++	bool copy = false;
++
++	if (!READ_ONCE(s_enable) || !netif_running(dev))
++		return NF_ACCEPT;
++
++	/* NF_NETDEV_INGRESS runs under RCU. Do not consume a truncated packet. */
++	config = ovnet_snapshot(dev);
++	if (config.lower != state->in)
++		return NF_ACCEPT;
++
++	switch (skb->protocol) {
++	case htons(ETH_P_IP):
++		ip = skb_header_pointer(skb, skb_network_offset(skb), sizeof(v4), &v4);
++		if (!ip || ip->version != 4 || ip->ihl < 5 ||
++		    ovnet_local4(ip->saddr, config.peer) ||
++		    ip->daddr == htonl(INADDR_BROADCAST))
++			return NF_ACCEPT;
++		break;
++	case htons(ETH_P_IPV6):
++		ip6 = skb_header_pointer(skb, skb_network_offset(skb), sizeof(v6), &v6);
++		if (!ip6 || ip6->version != 6)
++			return NF_ACCEPT;
++		copy = ipv6_addr_is_multicast(&ip6->daddr);
++		if (!copy && !ipv6_chk_addr(dev_net(dev), &ip6->daddr, dev, 1))
++			return NF_ACCEPT;
++		break;
++	case htons(ETH_P_ARP):
++	case htons(ETH_P_RARP):
++		copy = true;
++		break;
++	default:
++		return NF_ACCEPT;
++	}
++
++	if (copy) {
++		rx = skb_copy(skb, GFP_ATOMIC);
++		if (!rx)
++			return NF_ACCEPT;
++	}
++	rx->dev = dev;
++	rx->skb_iif = dev->ifindex;
++	DEV_STATS_INC(dev, rx_packets);
++	DEV_STATS_ADD(dev, rx_bytes, rx->len);
++	netif_receive_skb_core(rx);
++	return copy ? NF_ACCEPT : NF_STOLEN;
+ }
+ 
+ 
+@@ -297,136 +165,102 @@
+ 
+ static netdev_tx_t ovnet_xmit(struct sk_buff *skb, struct net_device *dev)
+ {
+-	int ret = 0;
+-	struct ovnet_dev_private *private = netdev_priv(dev);
+-	struct net_device *org_dev = NULL;
+-	struct iphdr *iph = NULL;
+-	int is_local_ip = 0;
+-	u32 xmit_dst_ip = 0;
+-
+-	logi("ovnet_xmit start! %d", dev->ifindex);
+-	if (skb->protocol != htons(ETH_P_IP)) {
+-		logi("ovnet_xmit start! protocol not support %d", skb->protocol);
+-		return NETDEV_TX_OK;
+-	}
+-	iph = ip_hdr(skb);
+-
+-	org_dev = private->bind_dev;
+-	if (!org_dev) {
+-		dev_kfree_skb(skb);
+-		dev->stats.tx_dropped++;
+-		logi("cannot find out device! %d", dev->ifindex);
+-		return NETDEV_TX_OK;
+-	}
+-
+-	is_local_ip = check_is_local_skb(skb, 1, private->peer_ip);
+-	if (is_local_ip) {
+-		logi("warn: local packet send to this device");
+-		xmit_dst_ip = iph->daddr;
+-	} else {
+-		dev->stats.tx_packets += 1;
+-		dev->stats.tx_bytes += skb->len;
+-		xmit_dst_ip = private->peer_ip;
+-	}
+-
+-	skb->dev = org_dev;
+-	ret = neigh_xmit(NEIGH_ARP_TABLE, skb->dev, &xmit_dst_ip, skb);
+-	logi("ovnet_xmit skb %s return %d", skb->dev->name, ret);
+-
+-	return NETDEV_TX_OK;
+-}
+-
+-
+-static int ovnet_validate_addr(struct net_device *dev)
+-{
+-	logk("ovnet_validate_addr ");
+-	return 0;
+-}
+-
+-
+-static int ovnet_init_dev(struct net_device *dev)
+-{
+-	logk("ovnet_init_dev ");
+-	return 0;
+-}
+-
+-
+-static const struct net_device_ops ovnet_netdev_ops = {
+-	.ndo_open = ovnet_open,
+-	.ndo_stop = ovnet_close,
+-	.ndo_start_xmit = ovnet_xmit,
+-	.ndo_validate_addr = ovnet_validate_addr,
+-	.ndo_init = ovnet_init_dev,
+-};
+-
+-
+-static int ovnet_register_dev(struct net_device *dev, u32 ifindex)
+-{
+-	struct net *net = dev_net(dev);
+-	struct ovnet_dev_private *private = netdev_priv(dev);
+-	struct net_device *bind_dev = NULL;
+-	int ret = 0;
+-
+-	logk("register_dev .. %u", ifindex);
+-	if (ifindex == 0) {
+-		return -1;
+-	}
+-
+-	rcu_read_lock();
+-	bind_dev = dev_get_by_index_rcu(net, ifindex);
+-	if(!bind_dev) {
+-		rcu_read_unlock();
+-		logk("get dev failed!");
+-		return -1;
+-	}
+-
+-	logk("register_dev_ingress enter %s -> %s", dev->name, bind_dev->name);
+-	private->nf_ops.dev = bind_dev;
+-	private->nf_ops.hook = ovnet_dev_ingress_hook;
+-	private->nf_ops.pf = NFPROTO_NETDEV;
+-	private->nf_ops.hooknum = NF_NETDEV_INGRESS;
+-	private->nf_ops.priority = NF_IP_PRI_FILTER + 1;
+-
+-	ret = nf_register_net_hook(&init_net, &private->nf_ops);
+-	if(ret) {
+-		logk("nf_register_net_hook failed! %d ", ret);
+-	} else {
+-		logk("nf_register_net_hook succ");
+-		dev_hold(bind_dev);
+-		private->bind_dev = bind_dev;
+-	}
+-	rcu_read_unlock();
+-
+-	return ret;
+-}
+-
+-
+-static int ovnet_unregister_dev(struct net_device *dev)
+-{
+-	struct ovnet_dev_private *private = netdev_priv(dev);
+-
+-	logk("ovnet_unregister_dev .... %s, bind if %u", dev->name, private->bind_if);
+-	if (private->bind_dev) {
+-		logk("unregister net hook! %s", private->bind_dev->name);
+-		rcu_read_lock();
+-		nf_unregister_net_hook(&init_net, &private->nf_ops);
+-		memset(&private->nf_ops, 0, sizeof(private->nf_ops));
+-		dev_put(private->bind_dev);
+-		private->bind_dev = NULL;
+-		rcu_read_unlock();
+-	} else {
+-		logk("bind_dev is null!");
+-	}
+-
+-	return 0;
+-}
+-
+-
+-static void ovnet_dev_free(struct net_device *dev)
+-{
+-	logk("ovnet_dev_free %s...", dev->name);
+-	return;
+-}
++	struct ovnet_config config;
++	struct in6_addr next6;
++	__be32 next4;
++	int offset = skb_network_offset(skb);
++	unsigned int len = skb->len;
++	int ret;
++
++	rcu_read_lock();
++	config = ovnet_snapshot(dev);
++	if (!config.lower || offset < 0 || !pskb_may_pull(skb, offset))
++		goto drop;
++	/* neigh_xmit builds the lower device's L2 header and consumes skb. */
++	skb_pull(skb, offset);
++	if (skb->protocol == htons(ETH_P_IP)) {
++		if (!pskb_may_pull(skb, sizeof(struct iphdr)))
++			goto drop;
++		next4 = ip_hdr(skb)->daddr;
++		if (!ovnet_local4(next4, config.peer))
++			next4 = config.peer;
++		skb->dev = config.lower;
++		ret = neigh_xmit(NEIGH_ARP_TABLE, config.lower, &next4, skb);
++	} else if (skb->protocol == htons(ETH_P_IPV6)) {
++		if (!pskb_may_pull(skb, sizeof(struct ipv6hdr)))
++			goto drop;
++		next6 = ipv6_hdr(skb)->daddr;
++		if (!(ipv6_addr_type(&next6) & (IPV6_ADDR_MULTICAST | IPV6_ADDR_LINKLOCAL))) {
++			if (ipv6_addr_any(&config.peer6))
++				goto drop;
++			next6 = config.peer6;
++		}
++		skb->dev = config.lower;
++		ret = neigh_xmit(NEIGH_ND_TABLE, config.lower, &next6, skb);
++	} else {
++		goto drop;
++	}
++	rcu_read_unlock();
++	if (net_xmit_eval(ret)) {
++		DEV_STATS_INC(dev, tx_dropped);
++	} else {
++		DEV_STATS_INC(dev, tx_packets);
++		DEV_STATS_ADD(dev, tx_bytes, len);
++	}
++	return NETDEV_TX_OK;
++drop:
++	rcu_read_unlock();
++	dev_kfree_skb_any(skb);
++	DEV_STATS_INC(dev, tx_dropped);
++	return NETDEV_TX_OK;
++}
++
++/* RTNL serializes lower changes. Never sleep under the packet-side lock. */
++static void ovnet_unbind(struct net_device *dev)
++{
++	struct ovnet_dev_private *priv = netdev_priv(dev);
++	struct net_device *lower = priv->config.lower;
++
++	if (!lower)
++		return;
++	spin_lock_bh(&priv->lock);
++	priv->config.lower = NULL;
++	spin_unlock_bh(&priv->lock);
++	nf_unregister_net_hook(dev_net(dev), &priv->nf_ops);
++	synchronize_net();
++	priv->nf_ops.dev = NULL;
++	dev_put(lower);
++}
++
++static const struct net_device_ops ovnet_netdev_ops = {
++	.ndo_open = ovnet_open,
++	.ndo_stop = ovnet_close,
++	.ndo_start_xmit = ovnet_xmit,
++	.ndo_uninit = ovnet_unbind,
++};
++
++static int ovnet_netdev_event(struct notifier_block *nb, unsigned long event, void *ptr)
++{
++	struct net_device *lower = netdev_notifier_info_to_dev(ptr);
++	struct net_device *dev;
++
++	if (event != NETDEV_UNREGISTER)
++		return NOTIFY_DONE;
++	for_each_netdev(dev_net(lower), dev) {
++		struct ovnet_dev_private *priv;
++
++		if (dev->netdev_ops != &ovnet_netdev_ops)
++			continue;
++		priv = netdev_priv(dev);
++		if (priv->config.lower == lower)
++			ovnet_unbind(dev);
++	}
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block ovnet_netdev_notifier = {
++	.notifier_call = ovnet_netdev_event,
++};
+ 
+ 
+ #define OVNET_FEATURE (NETIF_F_HW_CSUM | NETIF_F_SG  | NETIF_F_FRAGLIST | \
+@@ -439,10 +273,12 @@
+ 
+ static void ovnet_setup(struct net_device *dev)
+ {
+-	logk("ovnet_setup  %s..", dev->name);
+-
+-	dev->netdev_ops = &ovnet_netdev_ops;
+-	ether_setup(dev);
++	struct ovnet_dev_private *priv = netdev_priv(dev);
++
++	spin_lock_init(&priv->lock);
++	ether_setup(dev);
++	dev->netdev_ops = &ovnet_netdev_ops;
++	dev->netns_immutable = true;
+ 	dev->tx_queue_len = MAX_TXQUEUE_LEN;
+ 	dev->features |= OVNET_FEATURE;
+ 	dev->hw_features |= dev->features;
+@@ -454,125 +290,121 @@
+ 	netif_keep_dst(dev);
+ 	eth_hw_addr_random(dev);
+ 	dev->needs_free_netdev = true;
+-	dev->priv_destructor = ovnet_dev_free;
+-}
+-
+-
+-static int ovnet_validate(struct nlattr *tb[], struct nlattr *data[], struct netlink_ext_ack *extack)
+-{
+-	logk("cell_validate %p %p %p", tb, data, extack);
+-	return 0;
+-}
+-
+-
+-static int ovnet_newlink(struct net *src_net, struct net_device *dev, struct nlattr *tb[], struct nlattr *data[], struct netlink_ext_ack *extack)
+-{
+-	struct ovnet_dev_private *private = netdev_priv(dev);
+-	int ret = 0;
+-
+-	logk("ovnet_newlink ...%s %p %p %p", dev->name, tb, data, extack);
+-	if (!data) {
+-		return 0;
+-	}
+-
+-	ret = register_netdevice(dev);
+-	if (ret) {
+-		logk("register_netdevice failed! %d", ret);
+-		return ret;
+-	}
+-	logk("register_netdevice succ!");
+-
+-	logk("ovnet_newlink check data %d", dev->ifindex);
+-	if (data[IFLA_OVNET_BIND]) {
+-		private->bind_if = nla_get_u32(data[IFLA_OVNET_BIND]);
+-
+-		logk("recv bind param %u", private->bind_if);
+-		ret = ovnet_register_dev(dev, private->bind_if);
+-		if (ret) {
+-			logk("ovnet_register_dev failed! %d", ret);
+-			return ret;
+-		}
+-		ret = update_ovnet_org_if(private->bind_if, dev->ifindex);
+-		logk("update_ovnet_org_if return ret");
+-	}
+-
+-	if (data[IFLA_OVNET_PEER]) {
+-		private->peer_ip = nla_get_u32(data[IFLA_OVNET_PEER]);
+-		logk("recv peer addr %u", private->peer_ip);
+-	}
+-
+-	return 0;
+-}
+-
+-
+-static int ovnet_changelink(struct net_device *dev, struct nlattr *tb[], struct nlattr *data[], struct netlink_ext_ack *extack)
+-{
+-	struct ovnet_dev_private *private = netdev_priv(dev);
+-
+-	logk("ovnet_changelink ....%s %p %p %p", dev->name, tb, data, extack);
+-	if (!data) {
+-		return 0;
+-	}
+-
+-	if (data[IFLA_OVNET_BIND]) {
+-		u32 bind_if = nla_get_u32(data[IFLA_OVNET_BIND]);
+-		if (bind_if != private->bind_if) {
+-			logk("change bind if %u -> %u", private->bind_if, bind_if);
+-			ovnet_unregister_dev(dev);
+-			private->bind_if = bind_if;
+-			if (private->bind_if != 0) {
+-				ovnet_register_dev(dev, private->bind_if);
+-				update_ovnet_org_if(private->bind_if, dev->ifindex);
+-			} else {
+-				del_if_map_by_ovnet(dev->ifindex);
+-			}
+-		}
+-	}
+-
+-	if (data[IFLA_OVNET_PEER]) {
+-		private->peer_ip = nla_get_u32(data[IFLA_OVNET_PEER]);
+-		logk("recv peer addr %u", private->peer_ip);
+-	}
+-
+-	return 0;
+-}
+-
+-
+-
+-static void ovnet_dellink(struct net_device *dev, struct list_head *head)
+-{
+-	logk("ovnet_dellink ....%s", dev->name);
+-	del_if_map_by_ovnet(dev->ifindex);
+-	ovnet_unregister_dev(dev);
+-	unregister_netdevice_queue(dev, head);
+-	return;
+-}
+-
++}
++
++static int ovnet_changelink(struct net_device *dev, struct nlattr *tb[],
++			    struct nlattr *data[], struct netlink_ext_ack *extack)
++{
++	struct ovnet_dev_private *priv = netdev_priv(dev);
++	struct ovnet_config config = priv->config;
++	struct net_device *other, *lower = NULL;
++	struct net *net = dev_net(dev);
++	u32 index;
++	int ret;
++
++	if (!data)
++		return 0;
++	if (data[IFLA_OVNET_PEER])
++		config.peer = nla_get_be32(data[IFLA_OVNET_PEER]);
++	if (data[IFLA_OVNET_PEER_V6])
++		nla_memcpy(&config.peer6, data[IFLA_OVNET_PEER_V6], sizeof(config.peer6));
++	if (!data[IFLA_OVNET_BIND])
++		goto publish;
++	index = nla_get_u32(data[IFLA_OVNET_BIND]);
++	if (config.lower && index == config.lower->ifindex)
++		goto publish;
++	if (index) {
++		lower = dev_get_by_index(net, index);
++		if (!lower)
++			return -ENODEV;
++		if (lower->netdev_ops == &ovnet_netdev_ops) {
++			dev_put(lower);
++			return -ELOOP;
++		}
++		for_each_netdev(net, other) {
++			struct ovnet_dev_private *op;
++
++			if (other->netdev_ops != &ovnet_netdev_ops)
++				continue;
++			op = netdev_priv(other);
++			if (op->config.lower == lower) {
++				dev_put(lower);
++				return -EBUSY;
++			}
++		}
++	}
++	ovnet_unbind(dev);
++	config.lower = lower;
++	if (lower) {
++		priv->nf_ops = (struct nf_hook_ops) {
++			.dev = lower,
++			.priv = dev,
++			.hook = ovnet_dev_ingress_hook,
++			.pf = NFPROTO_NETDEV,
++			.hooknum = NF_NETDEV_INGRESS,
++			.priority = NF_IP_PRI_FILTER + 1,
++		};
++		ret = nf_register_net_hook(net, &priv->nf_ops);
++		if (ret) {
++			priv->nf_ops.dev = NULL;
++			dev_put(lower);
++			return ret;
++		}
++	}
++	logi("%s bound to ifindex %u", dev->name, index);
++publish:
++	spin_lock_bh(&priv->lock);
++	priv->config = config;
++	spin_unlock_bh(&priv->lock);
++	return 0;
++}
++
++static int ovnet_newlink(struct net_device *dev, struct rtnl_newlink_params *params,
++			 struct netlink_ext_ack *extack)
++{
++	int ret = ovnet_changelink(dev, params->tb, params->data, extack);
++
++	if (ret)
++		return ret;
++	ret = register_netdevice(dev);
++	if (ret)
++		ovnet_unbind(dev);
++	return ret;
++}
++
++static void ovnet_dellink(struct net_device *dev, struct list_head *head)
++{
++	ovnet_unbind(dev);
++	unregister_netdevice_queue(dev, head);
++}
+ 
+ static size_t ovnet_get_size(const struct net_device *dev)
+ {
+-	return nla_total_size(sizeof(u32)) + nla_total_size(sizeof(u32));
++	return 2 * nla_total_size(sizeof(u32)) + nla_total_size(sizeof(struct in6_addr));
+ }
+ 
+ static int ovnet_fillinfo(struct sk_buff *skb, const struct net_device *dev)
+ {
+-	struct ovnet_dev_private *private = netdev_priv(dev);
+-
+-	if (nla_put_u32(skb, IFLA_OVNET_BIND, private->bind_if)) {
+-		goto nla_put_failure;
+-	}
+-	if (nla_put_u32(skb, IFLA_OVNET_PEER, private->peer_ip)) {
+-		goto nla_put_failure;
+-	}
+-	return 0;
+-nla_put_failure:
+-	return -EMSGSIZE;
++	struct ovnet_dev_private *priv = netdev_priv(dev);
++	struct ovnet_config config;
++	u32 index;
++
++	spin_lock_bh(&priv->lock);
++	config = priv->config;
++	index = config.lower ? config.lower->ifindex : 0;
++	spin_unlock_bh(&priv->lock);
++	if (nla_put_u32(skb, IFLA_OVNET_BIND, index) ||
++	    nla_put_be32(skb, IFLA_OVNET_PEER, config.peer) ||
++	    nla_put(skb, IFLA_OVNET_PEER_V6, sizeof(config.peer6), &config.peer6))
++		return -EMSGSIZE;
++	return 0;
+ }
+ 
+ 
+ static const struct nla_policy ovnet_nl_policy[IFLA_OVNET_MAX + 1] = {
+ 	[IFLA_OVNET_BIND] = { .type = NLA_U32 },
+ 	[IFLA_OVNET_PEER] = { .type = NLA_U32 },
++	[IFLA_OVNET_PEER_V6] = NLA_POLICY_EXACT_LEN(sizeof(struct in6_addr)),
+ };
+ 
+ 
+@@ -580,7 +412,6 @@
+ 	.kind			= "ovnet",
+ 	.priv_size		= sizeof(struct ovnet_dev_private),
+ 	.setup			= ovnet_setup,
+-	.validate		= ovnet_validate,
+ 	.newlink		= ovnet_newlink,
+ 	.changelink		= ovnet_changelink,
+ 	.dellink		= ovnet_dellink,
+@@ -607,7 +438,6 @@
+ 		.mode = 0644,
+ 		.proc_handler = proc_dointvec,
+ 	},
+-	{}
+ };
+ 
+ static struct ctl_table_header * s_ovnet_table_header = NULL;
+@@ -658,48 +488,40 @@
+ {
+ 	int ret = 0;
+ 
+-	logk("ovnet_dev_init...");
+-	spin_lock_init(&s_if_lock);
+-	memset((char *)s_if_map, 0, sizeof(s_if_map));
+-
+-	rtnl_lock();
+-	ret = __rtnl_link_register(&ovnet_link_ops);
+-	if (ret) {
+-		rtnl_unlock();
+-		logk("rtnl_link_register failed! %d", ret);
+-		return -1;
+-	}
+-	ret = init_ovnet_dev_all();
+-	if (ret) {
+-		__rtnl_link_unregister(&ovnet_link_ops);
+-		rtnl_unlock();
+-		logk("init default ovnet device failed! %d", ret);
+-		return -1;
+-	}
+-	rtnl_unlock();
+-
+-	s_ovnet_table_header = register_net_sysctl(&init_net, "net/ovnet_dev", s_ovnet_dev_sysctl_table);
+-
+-	return 0;
+-}
+-
+-
+-static void __exit ovnet_dev_fini(void)
+-{
+-	/* TODO: del all devices */
+-
+-	rtnl_link_unregister(&ovnet_link_ops);
+-
+-	if (s_ovnet_table_header) {
+-		unregister_net_sysctl_table(s_ovnet_table_header);
+-	}
+-
+-	logk("ovnet_dev_fini...");
+-}
++	ret = register_netdevice_notifier(&ovnet_netdev_notifier);
++	if (ret)
++		return ret;
++	ret = rtnl_link_register(&ovnet_link_ops);
++	if (ret)
++		goto out_notifier;
++	rtnl_lock();
++	ret = init_ovnet_dev_all();
++	rtnl_unlock();
++	if (ret)
++		goto out_link;
++
++	s_ovnet_table_header = register_net_sysctl(&init_net, "net/ovnet_dev",
++						  s_ovnet_dev_sysctl_table);
++	if (s_ovnet_table_header)
++		return 0;
++	ret = -ENOMEM;
++out_link:
++	rtnl_link_unregister(&ovnet_link_ops);
++out_notifier:
++	unregister_netdevice_notifier(&ovnet_netdev_notifier);
++	return ret;
++}
++
++static void __exit ovnet_dev_fini(void)
++{
++	unregister_net_sysctl_table(s_ovnet_table_header);
++	rtnl_link_unregister(&ovnet_link_ops);
++	unregister_netdevice_notifier(&ovnet_netdev_notifier);
++}
+ 
+ module_init(ovnet_dev_init);
+ module_exit(ovnet_dev_fini);
+-#endif
++MODULE_DESCRIPTION("Oplus IPv4 and IPv6 data sharing interface");
+ MODULE_LICENSE("GPL");
+ MODULE_ALIAS_RTNL_LINK("ovnet");
+ 
+--- a/cpu/waker_identify/waker_identify.c
++++ b/cpu/waker_identify/waker_identify.c
+@@ -4,13 +4,15 @@
+  */
+ #include <linux/sched.h>
+ #include <linux/sched/cputime.h>
+-#include <kernel/sched/sched.h>
++#include <linux/cred.h>
++#include <linux/interrupt.h>
++#include <linux/ktime.h>
++#include <linux/sched/signal.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/fs.h>
+ #include <linux/proc_fs.h>
+ #include <linux/list.h>
+-#include <trace/events/sched.h>
+ #include <trace/hooks/sched.h>
+ #include <linux/seq_file.h>
+ #include <linux/sort.h>
+@@ -59,7 +61,7 @@
+ 
+ struct rt_info_list_node {
+ 	int handle;
+-	int start_ktime;
++	s64 start_ktime;
+ 	int seed_index;
+ 	int seed_pid;
+ 	int stopped;
+@@ -75,28 +77,24 @@
+ struct list_head rt_info_list = LIST_HEAD_INIT(rt_info_list);
+ static DEFINE_RWLOCK(rt_info_rwlock);
+ 
+-static inline u32 task_util(struct task_struct *p)
++static inline u32 waker_task_util(struct task_struct *p)
+ {
+ 	return READ_ONCE(p->se.avg.util_avg);
+ }
+ 
+ 
++/* Caller holds RCU through the last access to the matched task. */
+ static bool get_task_name(pid_t pid, struct task_struct *in_task, char *name)
+ {
+-	struct task_struct *task = NULL;
+-	int ret = false;
+-
+-	rcu_read_lock();
+-	task = find_task_by_vpid(pid);
+-	if (task && (task == in_task)) {
+-		strncpy(name, task->comm, TASK_COMM_LEN);
+-		ret = true;
+-	}
+-	rcu_read_unlock();
+-	return ret;
+-}
+-
+-void init_rt_info_list(struct rt_info_list_node *new_node)
++	struct task_struct *task = find_task_by_vpid(pid);
++
++	if (!task || task != in_task)
++		return false;
++	strscpy_pad(name, task->comm, TASK_COMM_LEN);
++	return true;
++}
++
++static void init_rt_info_list(struct rt_info_list_node *new_node)
+ {
+ 	if (new_node) {
+ 		new_node->handle = handle_current % MAX_HANDLE_NUM;
+@@ -107,7 +105,7 @@
+ 	}
+ }
+ 
+-void remove_rt_info_node(struct rt_info_list_node *node)
++static void remove_rt_info_node(struct rt_info_list_node *node)
+ {
+ 	if (!node)
+ 		return;
+@@ -116,7 +114,7 @@
+ 	kfree(node);
+ }
+ 
+-void remove_rt_info_node_by_wq(struct work_struct *wq_for_kfree)
++static void remove_rt_info_node_by_wq(struct work_struct *wq_for_kfree)
+ {
+ 	struct rt_info_list_node *tmp, *tmp_for_safe;
+ 
+@@ -378,10 +376,7 @@
+ 	char task_name[TASK_COMM_LEN];
+ 	ssize_t len = 0;
+ 
+-	if (list_empty(&rt_info_list))
+-		return -ESRCH;
+-
+-	page = kzalloc(RESULT_PAGE_SIZE, GFP_ATOMIC);
++	page = kzalloc(RESULT_PAGE_SIZE, GFP_KERNEL);
+ 
+ 	if (!page)
+ 		return -ENOMEM;
+@@ -402,6 +397,7 @@
+ 	tmp->stopped = 1;
+ 	hierarchical_bfs_traverse(tmp, result_index);
+ 	thread = tmp->rt_thread;
++	rcu_read_lock();
+ 	for (i = 1; i < RESULT_NUM_MAX; i++) {
+ 		wake_source_index = (i - 1) / MAX_BREADTH;
+ 		index = result_index[i];
+@@ -410,11 +406,11 @@
+ 		if ((index >= 0) && (get_task_name(thread[index].pid, thread[index].task, task_name))) {
+ 			len += snprintf(page + len, RESULT_PAGE_SIZE - len, "%d;%d;%s;%u;%d;%d;%d;%d\n",
+ 				thread[index].tgid, thread[index].pid, task_name, thread[wake_source_index].waker_array[wake_array_index].wake_count,
+-					task_util(thread[index].task), thread[wake_source_index].pid, task_nice(thread[index].task)+120, thread[wake_source_index].total_count);
++					waker_task_util(thread[index].task), thread[wake_source_index].pid, task_nice(thread[index].task)+120, thread[wake_source_index].total_count);
+ 			if (unlikely(atomic_read(&global_debug))) {
+ 				pr_info("[waker_identify]: %d;%d;%s;%u;%d;%d;%d;%d\n",
+ 					thread[index].tgid, thread[index].pid, task_name, thread[wake_source_index].waker_array[wake_array_index].wake_count,
+-					task_util(thread[index].task), thread[wake_source_index].pid, task_nice(thread[index].task)+120, thread[wake_source_index].total_count);
++					waker_task_util(thread[index].task), thread[wake_source_index].pid, task_nice(thread[index].task)+120, thread[wake_source_index].total_count);
+ 			}
+ 		} else {
+ 			len += snprintf(page + len, RESULT_PAGE_SIZE - len, "%d;%d;%s;%d;%d;%d;%d;%d\n",
+@@ -425,6 +421,7 @@
+ 			}
+ 		}
+ 	}
++	rcu_read_unlock();
+ 	remove_rt_info_node(tmp);
+ 	write_unlock(&rt_info_rwlock);
+ 	if (len > 0)
+@@ -456,7 +453,7 @@
+ 	ssize_t len = 0;
+ 
+ 
+-	page = kzalloc(RESULT_PAGE_SIZE, GFP_ATOMIC);
++	page = kzalloc(RESULT_PAGE_SIZE, GFP_KERNEL);
+ 
+ 	if (!page)
+ 		return -ENOMEM;
+@@ -490,11 +487,12 @@
+ 	int in_uid, for_wakee;
+ 	struct rt_info_list_node *new_node;
+ 
+-	ret = simple_write_to_buffer(page, sizeof(page), ppos, buf, count);
++	ret = simple_write_to_buffer(page, sizeof(page) - 1, ppos, buf, count);
+ 	if (ret <= 0)
+ 		return ret;
+ 
+-	new_node = kzalloc(sizeof(*new_node), GFP_ATOMIC);
++	/* proc write, before both the RCU read section and rt_info_rwlock. */
++	new_node = kzalloc(sizeof(*new_node), GFP_KERNEL);
+ 	if (!new_node)
+ 		return -ENOMEM;
+ 
+@@ -506,7 +504,6 @@
+ 
+ 	rcu_read_lock();
+ 	task = find_task_by_vpid(pid);
+-	rcu_read_unlock();
+ 
+ 	if (task) {
+ 		write_lock(&rt_info_rwlock);
+@@ -520,9 +517,10 @@
+ 		init_child_rthread(new_node, 0, task);
+ 		list_add(&new_node->list_node, &rt_info_list);
+ 		write_unlock(&rt_info_rwlock);
+-	} else {
++	}
++	rcu_read_unlock();
++	if (!task)
+ 		kfree(new_node);
+-	}
+ 
+ 	if (task)
+ 		pr_info("[waker_identify] %d start", pid);
+@@ -544,7 +542,7 @@
+ 	ssize_t len = 0;
+ 
+ 
+-	page = kzalloc(RESULT_PAGE_SIZE, GFP_ATOMIC);
++	page = kzalloc(RESULT_PAGE_SIZE, GFP_KERNEL);
+ 	if (!page)
+ 		return -ENOMEM;
+ 
+@@ -636,7 +634,7 @@
+ 	.proc_release	= single_release,
+ };
+ 
+-inline int need_exit(struct rt_info_list_node *tmp, struct task_struct *task)
++static inline int need_exit(struct rt_info_list_node *tmp, struct task_struct *task)
+ {
+ 	if (ktime_to_ms(ktime_get()) - tmp->start_ktime > DEAFAULT_HOLD_KTIME_MS) {
+ 		if (!global_doing_free) {
+@@ -646,7 +644,7 @@
+ 				2 try_to_wake_up->kfree
+ 				3 kfree wake up swapd
+ 				4 infinite loop */
+-			queue_delayed_work(system_wq, &wq_for_kfree, msecs_to_jiffies(1));
++			schedule_delayed_work(&wq_for_kfree, msecs_to_jiffies(1));
+ 		}
+ 		return 1;
+ 	}
+@@ -666,7 +664,7 @@
+ 	return 0;
+ }
+ 
+-int waker_identify(struct rt_info_list_node *tmp, struct task_struct *task)
++static int waker_identify(struct rt_info_list_node *tmp, struct task_struct *task)
+ {
+ 	int waker_index, wakee_index, j, last_index, waker_count;
+ 	struct related_thread *thread;
+@@ -732,7 +730,7 @@
+ 	return -1;
+ }
+ 
+-int wakee_identify(struct rt_info_list_node *tmp, struct task_struct *task)
++static int wakee_identify(struct rt_info_list_node *tmp, struct task_struct *task)
+ {
+ 	int waker_index, wakee_index, j, last_index, waker_count;
+ 	struct related_thread *thread;
+@@ -825,44 +823,35 @@
+ 		write_unlock(&rt_info_rwlock);
+ 	}
+ }
+-#ifdef CONFIG_OPLUS_SYSTEM_KERNEL_QCOM
+-static void register_rt_info_vendor_hooks(void)
+-{
+-	/* Register vender hook in kernel/sched/core.c */
+-	register_trace_android_rvh_try_to_wake_up_success(try_to_wake_up_success_hook_for_waker_identify, NULL);
+-}
+-#else
+-static void register_rt_info_vendor_hooks(void)
+-{
+-	/* Register vender hook in kernel/sched/core.c */
+-	register_trace_android_rvh_try_to_wake_up(try_to_wake_up_success_hook_for_waker_identify, NULL);
+-}
+-#endif
+-
+ static int __init waker_identify_init(void)
+ {
++	struct rt_info_list_node *node, *next;
++	int ret = -ENOMEM;
++
++	INIT_DELAYED_WORK(&wq_for_kfree, remove_rt_info_node_by_wq);
+ 	waker_identify_dir = proc_mkdir("waker_identify", NULL);
+-	if (!waker_identify_dir) {
+-		pr_err("fail to mkdir /proc/waker_identify\n");
++	if (!waker_identify_dir)
+ 		return -ENOMEM;
+-	}
+-
+-	register_rt_info_vendor_hooks();
+-
+-	INIT_DELAYED_WORK(&wq_for_kfree, remove_rt_info_node_by_wq);
+-
+-	proc_create_data("waker_info", 0664, waker_identify_dir, &waker_info_proc_ops, NULL);
+-	proc_create_data("rt_info", 0664, waker_identify_dir, &rt_info_proc_ops, NULL);
+-	proc_create_data("enable", 0664, waker_identify_dir, &enable_proc_ops, NULL);
+-	proc_create_data("debug_enable", 0664, waker_identify_dir, &debug_enable_proc_ops, NULL);
+-	return 0;
+-}
+-
+-static void __exit waker_identify_exit(void)
+-{
++
++	if (!proc_create("waker_info", 0664, waker_identify_dir, &waker_info_proc_ops) ||
++	    !proc_create("rt_info", 0664, waker_identify_dir, &rt_info_proc_ops) ||
++	    !proc_create("enable", 0664, waker_identify_dir, &enable_proc_ops) ||
++	    !proc_create("debug_enable", 0664, waker_identify_dir, &debug_enable_proc_ops))
++		goto fail;
++
++	/* This restricted hook cannot be detached. Register last and forbid unload. */
++	ret = register_trace_android_rvh_try_to_wake_up_success(
++		try_to_wake_up_success_hook_for_waker_identify, NULL);
++	if (!ret)
++		return 0;
++fail:
++	proc_remove(waker_identify_dir);
++	list_for_each_entry_safe(node, next, &rt_info_list, list_node)
++		remove_rt_info_node(node);
++	return ret;
+ }
+ 
+ module_init(waker_identify_init);
+-module_exit(waker_identify_exit);
++MODULE_DESCRIPTION("Oplus wakeup relationship tracking");
+ MODULE_LICENSE("GPL v2");
+ 
+--- a/cpu/midas/v1_gki/midas_ioctl.c
++++ b/cpu/midas/v1_gki/midas_ioctl.c
+@@ -75,7 +75,7 @@
+ static void query_pid_name(struct task_struct *p, char *pid_name)
+ {
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
+-	strncpy(pid_name, p->comm, TASK_COMM_LEN);
++	strscpy_pad(pid_name, p->comm, TASK_COMM_LEN);
+ #else
+ 	char buf[WQ_NAME_LEN] = {0};
+ 
+@@ -124,11 +124,11 @@
+ 		midas_mmap_buf.entrys[i].id[ID_PID] = task_pid_nr(p);
+ 		midas_mmap_buf.entrys[i].id[ID_TGID] = task_tgid_nr(p);
+ 		query_pid_name(p, midas_mmap_buf.entrys[i].pid_name);
+-		/* Get tgid name */
+-		rcu_read_lock();
+-		task = find_task_by_vpid(midas_mmap_buf.entrys[i].id[ID_TGID]);
+-		rcu_read_unlock();
+-		strncpy(midas_mmap_buf.entrys[i].tgid_name, task->comm, TASK_COMM_LEN);
++		/* The accounting hook already has the task, independent of PID namespaces. */
++		rcu_read_lock();
++		task = READ_ONCE(p->group_leader);
++		strscpy_pad(midas_mmap_buf.entrys[i].tgid_name, (task ? task : p)->comm, TASK_COMM_LEN);
++		rcu_read_unlock();
+ 	}
+ 
+ 	/* the unit of time_in_state is ms */
+--- a/cpu/midas/v1_gki/midas_dev.h
++++ b/cpu/midas/v1_gki/midas_dev.h
+@@ -40,7 +40,16 @@
+         struct id_entry entrys[CNT_MAX];
+ };
+ 
+-struct midas_dev_info {
++struct rasm_data {
++	long last_suspend_time;
++	long last_resume_time;
++	long last_resume_boot_time;
++	long last_suspend_millsec_time;
++	long last_resume_millsec_time;
++};
++
++struct midas_dev_info {
++	struct rasm_data rasm;
+         unsigned int version;
+         dev_t devno;
+         struct cdev cdev;
+@@ -65,6 +74,6 @@
+                                         unsigned int state);
+ 
+ int __init midas_dev_init(void);
+-void __exit midas_dev_exit(void);
++void midas_dev_exit(void);
+ 
+ #endif /*__MIDAS_DEV_H__*/
+--- a/cpu/midas/v1_gki/midas_dev.c
++++ b/cpu/midas/v1_gki/midas_dev.c
+@@ -66,13 +66,6 @@
+         tv->tv_usec = now.tv_nsec/1000;
+ }
+ 
+-struct rasm_data {
+-	long last_suspend_time;
+-	long last_resume_time;
+-	long last_resume_boot_time;
+-	long last_suspend_millsec_time;
+-	long last_resume_millsec_time;
+-};
+ 
+ static int rasm_resume(struct device *dev) {
+ 	struct timeval resume_time;
+@@ -81,7 +74,9 @@
+ 	int index = 0;
+ 	int i;
+ 
+-	data = dev->driver_data;
++	struct midas_dev_info *info = dev_get_drvdata(dev);
++
++	data = info ? &info->rasm : NULL;
+ 	if (!data) {
+ 		pr_err("rasm_data is empty");
+ 		return 0;
+@@ -114,7 +109,9 @@
+ 	struct timeval suspend_time;
+ 	struct rasm_data *data;
+ 
+-	data = dev->driver_data;
++	struct midas_dev_info *info = dev_get_drvdata(dev);
++
++	data = info ? &info->rasm : NULL;
+ 	if (!data) {
+ 		pr_err("rasm_data is empty");
+ 		return 0;
+@@ -181,6 +178,7 @@
+ }
+ 
+ static const struct file_operations midas_dev_fops = {
++	.owner = THIS_MODULE,
+ 	.open = midas_dev_open,
+ 	.release = midas_dev_release,
+ 	.mmap = midas_dev_mmap,
+@@ -220,6 +218,7 @@
+ #endif
+ 
+ 	if (IS_ERR_OR_NULL(dev_info->class)) {
++		ret = dev_info->class ? PTR_ERR(dev_info->class) : -ENOMEM;
+ 		pr_err("Fail to create class, ret=%d\n", ret);
+ 		goto err_class_create;
+ 	}
+@@ -228,6 +227,7 @@
+ 				dev_info, "midas_dev");
+ 
+ 	if (IS_ERR_OR_NULL(dev)) {
++		ret = dev ? PTR_ERR(dev) : -ENOMEM;
+ 		pr_err("Fail to create device, ret=%d\n", ret);
+ 		goto err_device_create;
+ 	}
+@@ -249,19 +249,17 @@
+ }
+ 
+ 
+-static int midas_pdev_remove(struct platform_device *pdev)
++static void midas_pdev_remove(struct platform_device *pdev)
+ {
+ 	struct midas_dev_info *dev_info = platform_get_drvdata(pdev);
+ 	if (!dev_info)
+-		return -EINVAL;
++		return;
+ 
+ 	device_destroy(dev_info->class, dev_info->devno);
+ 	class_destroy(dev_info->class);
+ 	cdev_del(&dev_info->cdev);
+ 	unregister_chrdev_region(dev_info->devno, MIDAS_MAX_DEVS);
+ 	kfree(dev_info);
+-
+-	return 0;
+ }
+ 
+ static void midas_pdev_release(struct device *dev)
+@@ -291,6 +289,7 @@
+ 		.name = "midas-pdev",
+ 		.of_match_table = midas_pdev_dt_ids,
+ 		.pm   = &rasm_pm_ops,
++		.probe_type = PROBE_FORCE_SYNCHRONOUS,
+ 	},
+ 	.probe = midas_pdev_probe,
+ 	.remove = midas_pdev_remove,
+@@ -314,6 +313,12 @@
+ 		goto err_driver_register;
+ 	}
+ 
++	/* Driver registration alone does not propagate a failed device probe. */
++	if (!platform_get_drvdata(&midas_pdev)) {
++		rc = -ENODEV;
++		platform_driver_unregister(&midas_pdev_driver);
++		goto err_driver_register;
++	}
+ 	return 0;
+ 
+ err_driver_register:
+@@ -320,13 +325,15 @@
+ 	platform_device_unregister(&midas_pdev);
+ err_device_register:
+ 	unregister_trace_android_vh_cpufreq_acct_update_power(midas_record_task_times, NULL);
++	tracepoint_synchronize_unregister();
+ err_trace_register:
+ 	return rc;
+ }
+ 
+-void __exit midas_dev_exit(void)
++void midas_dev_exit(void)
+ {
+ 	unregister_trace_android_vh_cpufreq_acct_update_power(midas_record_task_times, NULL);
++	tracepoint_synchronize_unregister();
+ 	platform_device_unregister(&midas_pdev);
+ 	platform_driver_unregister(&midas_pdev_driver);
+ }
+--- a/cpu/midas/v1_gki/midas_module.c
++++ b/cpu/midas/v1_gki/midas_module.c
+@@ -15,10 +15,14 @@
+ 
+ static int __init midas_module_init(void)
+ {
+-	midas_dev_init();
+-	binder_stats_dev_init();
+-
+-	return 0;
++	int ret = midas_dev_init();
++
++	if (ret)
++		return ret;
++	ret = binder_stats_dev_init();
++	if (ret)
++		midas_dev_exit();
++	return ret;
+ }
+ 
+ static void __exit midas_module_exit(void)
+--- a/cpu/midas/v1_gki/binder_stats_dev.c
++++ b/cpu/midas/v1_gki/binder_stats_dev.c
+@@ -26,11 +26,13 @@
+ #include <linux/rtc.h>
+ #include <linux/notifier.h>
+ #include <linux/rbtree.h>
+-#include <linux/android/binder.h>
++#include <linux/cdev.h>
++#include <linux/compat.h>
++#include <linux/cred.h>
+ #include <linux/hashtable.h>
+ #include <linux/debugfs.h>
+ #include <linux/string.h>
+-#include <trace/hooks/binder.h>
++#include <trace/hooks/op13_midas.h>
+ #include <linux/version.h>
+ 
+ #if defined(CONFIG_OPLUS_FEATURE_BINDER_STATS_ENABLE)
+@@ -66,7 +68,6 @@
+ 	struct task_struct *caller_task;
+ 	struct task_struct *binder_task;
+ 	char service_name[OPLUS_MAX_SERVICE_NAME_LEN];
+-	bool pending_async;
+ };
+ 
+ struct binder_stats_item {
+@@ -110,7 +111,6 @@
+ 	int version_code;
+ 
+ 	struct list_head user_list_head;
+-	bool regist_binder_stats_flag;
+ 	spinlock_t user_list_lock;
+ 
+ 	DECLARE_HASHTABLE(handle_name_hash, BINDER_STATS_HASH_ORDER);
+@@ -166,7 +166,7 @@
+ 	struct hlist_node hentry_handle;
+ 	struct hlist_node hentry_debug_id;
+ 	int handle;
+-	int node_debug_id;
++	unsigned long node_debug_id;
+ 	char service_name[OPLUS_MAX_SERVICE_NAME_LEN];
+ };
+ 
+@@ -180,7 +180,7 @@
+ 	DECLARE_HASHTABLE(kernel_binder_stats_hash, BINDER_STATS_HASH_ORDER);
+ 	struct binder_stats_info *kernel_binder_stats;
+ 	struct binder_stats_info *user_binder_stats;
+-	bool user_mmap_flag;
++	atomic_t mappings;
+ 	spinlock_t buf_lock;
+ 
+ 	int enable_binder_comm;
+@@ -195,7 +195,10 @@
+ 	bool has_unintr_uid;
+ };
+ 
+-struct binder_stats_driver g_binder_stats_driver;
++static struct binder_stats_driver g_binder_stats_driver;
++
++int __init binder_stats_dev_init(void);
++void __exit binder_stats_dev_exit(void);
+ 
+ /* key is from caller_comm & binder_comm && service_name */
+ static inline long long hash_key(struct binder_notify *bn, int enable_binder_comm) {
+@@ -362,26 +365,26 @@
+ 
+ 				/* caller proc comm */
+ 				if (NULL != caller_task->group_leader)
+-					strncpy(find_item->caller_proc_comm, caller_task->group_leader->comm, TASK_COMM_LEN);
+-				else
+-					strncpy(find_item->caller_proc_comm, caller_task->comm, TASK_COMM_LEN);
++					strscpy_pad(find_item->caller_proc_comm, caller_task->group_leader->comm, TASK_COMM_LEN);
++				else
++					strscpy_pad(find_item->caller_proc_comm, caller_task->comm, TASK_COMM_LEN);
+ 
+ 				/* caller pid tgid uid */
+ 				find_item->caller_pid = task_pid_nr(caller_task);
+ 				find_item->caller_tgid = task_tgid_nr(caller_task);
+ 				find_item->caller_uid = from_kuid_munged(current_user_ns(), task_uid(caller_task));
+ 				/* caller comm */
+-				strncpy(find_item->caller_comm, caller_task->comm, TASK_COMM_LEN);
+-
+-				/* service name */
+-				strncpy(find_item->service_name, data->service_name, OPLUS_MAX_SERVICE_NAME_LEN);
++				strscpy_pad(find_item->caller_comm, caller_task->comm, TASK_COMM_LEN);
++
++				/* service name */
++				strscpy_pad(find_item->service_name, data->service_name, OPLUS_MAX_SERVICE_NAME_LEN);
+ 				find_item->service_name[OPLUS_MAX_SERVICE_NAME_LEN-1] = '\0';
+ 
+ 				/* binder proc comm */
+ 				if (NULL != binder_task->group_leader)
+-					strncpy(find_item->binder_proc_comm, binder_task->group_leader->comm, TASK_COMM_LEN);
+-				else
+-					strncpy(find_item->binder_proc_comm, binder_task->comm, TASK_COMM_LEN);
++					strscpy_pad(find_item->binder_proc_comm, binder_task->group_leader->comm, TASK_COMM_LEN);
++				else
++					strscpy_pad(find_item->binder_proc_comm, binder_task->comm, TASK_COMM_LEN);
+ 
+ 				/* binder tgid uid */
+ 				find_item->binder_tgid = task_tgid_nr(binder_task);
+@@ -390,10 +393,10 @@
+ 				/* binder comm pid */
+ 				if (1 == context_ptr->enable_binder_comm) {
+ 					find_item->binder_pid = task_pid_nr(binder_task);
+-					strncpy(find_item->binder_comm, binder_task->comm, TASK_COMM_LEN);
+-				} else {
+-					find_item->binder_pid = find_item->binder_tgid;
+-					strncpy(find_item->binder_comm, "binderTh", TASK_COMM_LEN);
++					strscpy_pad(find_item->binder_comm, binder_task->comm, TASK_COMM_LEN);
++				} else {
++					find_item->binder_pid = find_item->binder_tgid;
++					strscpy_pad(find_item->binder_comm, "binderTh", TASK_COMM_LEN);
+ 				}
+ 
+ 				/* call count init */
+@@ -448,7 +451,7 @@
+ 
+ 	context_ptr->binder_stats_buf_0 = NULL;
+ 	context_ptr->binder_stats_buf_1 = NULL;
+-	context_ptr->user_mmap_flag = false;
++	atomic_set(&context_ptr->mappings, 0);
+ 
+ 	context_ptr->enable = 0;
+ }
+@@ -469,7 +472,7 @@
+ 		BINDER_STATS_LOGE("enable value is same with current value!\n");
+ 		return -1;
+ 	}
+-	if (context_ptr->user_mmap_flag) {
++	if (atomic_read(&context_ptr->mappings)) {
+ 		BINDER_STATS_LOGE("user mem in used!\n");
+ 		return -1;
+ 	}
+@@ -515,7 +518,7 @@
+ 		context_ptr->user_binder_stats = context_ptr->binder_stats_buf_1;
+ 
+ 		spin_lock_init(&context_ptr->buf_lock);
+-		context_ptr->user_mmap_flag = false;
++		atomic_set(&context_ptr->mappings, 0);
+ 
+ 		spin_lock_irqsave(&g_binder_stats_driver.user_list_lock, flags);
+ 		list_add(&context_ptr->list_node, &g_binder_stats_driver.user_list_head);
+@@ -572,7 +575,7 @@
+ 		return -1;
+ 	}
+ 
+-	if (context_ptr->user_mmap_flag) {
++	if (atomic_read(&context_ptr->mappings)) {
+ 		BINDER_STATS_LOGE("memory is used!\n");
+ 		return -1;
+ 	}
+@@ -586,6 +589,9 @@
+ 		context_ptr->user_binder_stats = swap_tmp;
+ 
+ 		/* reset cnt & clear hash */
++		/* The old user buffer may have been writable. Restore both bounds. */
++		context_ptr->kernel_binder_stats->max_item_cnt =
++			context_ptr->max_item_cnt ?: BINDER_STATS_DEFAULT_MAX_COUNT;
+ 		context_ptr->kernel_binder_stats->valid_item_cnt = 0;
+ 		hash_for_each_safe(context_ptr->kernel_binder_stats_hash, i, tmp, ref_hash_node, hentry) {
+ 			hash_del(&ref_hash_node->hentry);
+@@ -694,7 +700,7 @@
+ 		BINDER_STATS_LOGE("malloc err\n");
+ 		return -1;
+ 	}
+-	strncpy(hash_node_srv_name->service_name, filter_srv_name->service_name, OPLUS_MAX_SERVICE_NAME_LEN);
++	strscpy_pad(hash_node_srv_name->service_name, filter_srv_name->service_name, OPLUS_MAX_SERVICE_NAME_LEN);
+ 	hash_node_srv_name->service_name[OPLUS_MAX_SERVICE_NAME_LEN-1] = '\0';
+ 	hash_node_srv_name->intreresting = filter_srv_name->intreresting;
+ 	hash_add(context_ptr->intre_srv_name_hash, &hash_node_srv_name->hentry,
+@@ -735,7 +741,7 @@
+ 		BINDER_STATS_LOGE("malloc err\n");
+ 		return -1;
+ 	}
+-	strncpy(hash_node_proc_comm->comm, filter_proc_comm->comm, TASK_COMM_LEN);
++	strscpy_pad(hash_node_proc_comm->comm, filter_proc_comm->comm, TASK_COMM_LEN);
+ 	hash_node_proc_comm->intreresting = filter_proc_comm->intreresting;
+ 	hash_add(context_ptr->intre_proc_comm_hash, &hash_node_proc_comm->hentry,
+ 		hash_key_for_str(hash_node_proc_comm->comm, strlen(hash_node_proc_comm->comm)));
+@@ -790,58 +796,55 @@
+ 	return ret;
+ }
+ 
+-static int set_driver_binder_stats_srvmgr_init(void) {
+-	BINDER_STATS_LOGI("BDS_MGR task_tgid_nr:%d\n", task_tgid_nr(current));
+-	g_binder_stats_driver.srvmgr_tgid = task_tgid_nr(current);
+-	return 0;
+-}
+-
+-static int set_driver_binder_stats_srvmgr_handle_name(struct binder_stats_handle_name *handle_name) {
+-	int ret = 0;
+-	unsigned long flags;
+-	struct binder_stats_handle_name_node *handle_name_tmp;
+-	struct binder_stats_handle_name_node *handle_name_find;
+-	struct binder_stats_handle_name_node *handle_name_new;
+-
+-	if (NULL == handle_name) {
+-		BINDER_STATS_LOGE("handle_name error!\n");
+-		return -1;
+-	}
+-
+-	handle_name_new = kmalloc(sizeof(struct binder_stats_handle_name_node), GFP_ATOMIC);
+-	if (NULL == handle_name_new) {
+-		BINDER_STATS_LOGE("handle_name_new error!\n");
+-		return -1;
+-	}
+-	memset(handle_name_new, 0, sizeof(struct binder_stats_handle_name_node));
+-
+-	spin_lock_irqsave(&g_binder_stats_driver.srv_name_lock, flags);
+-
+-	handle_name_find = NULL;
+-	hash_for_each_possible(g_binder_stats_driver.handle_name_hash, handle_name_tmp, hentry_handle, handle_name->handle) {
+-		if (handle_name_tmp->handle == handle_name->handle)
+-			handle_name_find = handle_name_tmp;
+-	}
+-
+-	if (NULL != handle_name_find) {
+-		strncpy(handle_name_find->service_name, handle_name->service_name, OPLUS_MAX_SERVICE_NAME_LEN);
+-		handle_name_find->service_name[OPLUS_MAX_SERVICE_NAME_LEN-1] = '\0';
+-	} else {
+-		handle_name_new->handle = handle_name->handle;
+-		strncpy(handle_name_new->service_name, handle_name->service_name, OPLUS_MAX_SERVICE_NAME_LEN);
+-		handle_name_new->service_name[OPLUS_MAX_SERVICE_NAME_LEN-1] = '\0';
+-		hash_add(g_binder_stats_driver.handle_name_hash, &handle_name_new->hentry_handle, handle_name_new->handle);
+-	}
+-
+-	spin_unlock_irqrestore(&g_binder_stats_driver.srv_name_lock, flags);
+-
+-	if (NULL != handle_name_find && NULL != handle_name_new) {
+-		BINDER_STATS_LOGI("BDS_MGR BDS_SET_HANDLE_NAME %d %s\n", handle_name_find->handle, handle_name_find->service_name);
+-		kfree(handle_name_new);
+-	} else {
+-		BINDER_STATS_LOGE("BDS_MGR BDS_SET_HANDLE_NAME_BUG not found ref_desc:%u service_name:%s\n", handle_name_new->handle, handle_name_new->service_name);
+-	}
+-
++/* The Binder ref callbacks run under the process ref lock. Never sleep here. */
++static void binder_stats_clear_handles(void)
++{
++	struct binder_stats_handle_name_node *entry;
++	struct hlist_node *tmp;
++	int i;
++
++	hash_for_each_safe(g_binder_stats_driver.handle_name_hash, i, tmp, entry, hentry_handle) {
++		hash_del(&entry->hentry_handle);
++		hash_del(&entry->hentry_debug_id);
++		kfree(entry);
++	}
++}
++
++static int set_driver_binder_stats_srvmgr_init(void)
++{
++	struct binder_stats_driver *drv = &g_binder_stats_driver;
++	unsigned long flags;
++
++	spin_lock_irqsave(&drv->srv_name_lock, flags);
++	if (drv->srvmgr_tgid != task_tgid_nr(current)) {
++		binder_stats_clear_handles();
++		WRITE_ONCE(drv->srvmgr_tgid, task_tgid_nr(current));
++	}
++	spin_unlock_irqrestore(&drv->srv_name_lock, flags);
++	return 0;
++}
++
++static int set_driver_binder_stats_srvmgr_handle_name(struct binder_stats_handle_name *name)
++{
++	struct binder_stats_driver *drv = &g_binder_stats_driver;
++	struct binder_stats_handle_name_node *entry;
++	unsigned long flags;
++	int ret = -ENOENT;
++
++	spin_lock_irqsave(&drv->srv_name_lock, flags);
++	if (drv->srvmgr_tgid != task_tgid_nr(current)) {
++		ret = -EPERM;
++		goto out;
++	}
++	hash_for_each_possible(drv->handle_name_hash, entry, hentry_handle, name->handle) {
++		if (entry->handle == name->handle) {
++			strscpy_pad(entry->service_name, name->service_name, sizeof(entry->service_name));
++			ret = 0;
++			break;
++		}
++	}
++out:
++	spin_unlock_irqrestore(&drv->srv_name_lock, flags);
+ 	return ret;
+ }
+ 
+@@ -852,10 +855,6 @@
+ 
+ 	mutex_lock(&g_binder_stats_driver.lock);
+ 
+-	if (!g_binder_stats_driver.regist_binder_stats_flag) {
+-		g_binder_stats_driver.regist_binder_stats_flag = true;
+-	}
+-
+ 	context_ptr = vmalloc(sizeof(struct binder_stats_user_context));
+ 	if (IS_ERR_OR_NULL(context_ptr)) {
+ 		BINDER_STATS_LOGE("vmalloc failed\n");
+@@ -895,93 +894,55 @@
+ 	return -1;
+ }
+ 
+-static int binder_stats_driver_release(struct inode *ignored, struct file *filp) {
+-	struct binder_stats_user_context *context_ptr;
+-	unsigned long flags;
+-	struct list_head *pos = NULL;
+-	int list_size = 0;
+-
+-	BINDER_STATS_LOGI("start\n");
+-
+-	mutex_lock(&g_binder_stats_driver.lock);
+-
+-	context_ptr = filp->private_data;
+-	if (IS_ERR_OR_NULL(context_ptr)) {
+-		mutex_unlock(&g_binder_stats_driver.lock);
+-		return -1;
+-	}
+-
+-	spin_lock_irqsave(&g_binder_stats_driver.user_list_lock, flags);
+-	list_size = 0;
+-	list_for_each(pos, &g_binder_stats_driver.user_list_head) {
+-		++list_size;
+-	}
+-	if (g_binder_stats_driver.regist_binder_stats_flag &&
+-			((1 == list_size && list_is_last(&context_ptr->list_node, &g_binder_stats_driver.user_list_head)) ||
+-				list_empty(&g_binder_stats_driver.user_list_head))) {
+-		g_binder_stats_driver.regist_binder_stats_flag = false;
+-	}
+-	spin_unlock_irqrestore(&g_binder_stats_driver.user_list_lock, flags);
+-
+-	if (!IS_ERR_OR_NULL(context_ptr)) {
+-		if (1 == context_ptr->enable) {
+-			binder_stats_clear_user_context(context_ptr);
+-		}
+-		vfree(context_ptr);
+-		filp->private_data = NULL;
+-	}
+-
+-	mutex_unlock(&g_binder_stats_driver.lock);
+-
+-	return 0;
+-}
+-
+-static void binder_stats_mmap_close(struct vm_area_struct *vma) {
+-	struct binder_stats_user_context *context_ptr;
+-	if (NULL == vma || NULL == vma->vm_file || NULL == vma->vm_file->private_data) {
+-		BINDER_STATS_LOGE("invalid private_data\n");
+-		return;
+-	}
+-	BINDER_STATS_LOGI("start\n");
+-
+-	mutex_lock(&g_binder_stats_driver.lock);
+-
+-	context_ptr = vma->vm_file->private_data;
+-	context_ptr->user_mmap_flag = false;
+-
+-	mutex_unlock(&g_binder_stats_driver.lock);
+-}
+-
+-static const struct vm_operations_struct binder_stats_mmap_vmops = {
+-	.close = binder_stats_mmap_close,
+-};
+-
+-static int binder_stats_driver_mmap(struct file *filp, struct vm_area_struct *vma) {
+-	struct binder_stats_user_context *context_ptr;
+-
+-	BINDER_STATS_LOGI("start\n");
+-
+-	mutex_lock(&g_binder_stats_driver.lock);
+-
+-	context_ptr = filp->private_data;
+-
+-	if (NULL != context_ptr && NULL != context_ptr->user_binder_stats) {
+-		vma->vm_ops = &binder_stats_mmap_vmops;
+-		if (remap_vmalloc_range(vma, context_ptr->user_binder_stats, vma->vm_pgoff)) {
+-			mutex_unlock(&g_binder_stats_driver.lock);
+-			BINDER_STATS_LOGE("remap failed\n");
+-			return -EAGAIN;
+-		}
+-		context_ptr->user_mmap_flag = true;
+-	} else {
+-		mutex_unlock(&g_binder_stats_driver.lock);
+-		BINDER_STATS_LOGE("remap failed\n");
+-		return -EAGAIN;
+-	}
+-
+-	mutex_unlock(&g_binder_stats_driver.lock);
+-
+-	return 0;
++static int binder_stats_driver_release(struct inode *ignored, struct file *filp)
++{
++	struct binder_stats_user_context *ctx = filp->private_data;
++
++	mutex_lock(&g_binder_stats_driver.lock);
++	if (ctx->enable)
++		binder_stats_clear_user_context(ctx);
++	user_binder_stats_cfg_clear(ctx);
++	vfree(ctx);
++	mutex_unlock(&g_binder_stats_driver.lock);
++	return 0;
++}
++
++static void binder_stats_mmap_open(struct vm_area_struct *vma)
++{
++	struct binder_stats_user_context *ctx = vma->vm_file->private_data;
++
++	atomic_inc(&ctx->mappings);
++}
++
++static void binder_stats_mmap_close(struct vm_area_struct *vma)
++{
++	struct binder_stats_user_context *ctx = vma->vm_file->private_data;
++
++	atomic_dec(&ctx->mappings);
++}
++
++static const struct vm_operations_struct binder_stats_mmap_vmops = {
++	.open = binder_stats_mmap_open,
++	.close = binder_stats_mmap_close,
++};
++
++static int binder_stats_driver_mmap(struct file *filp, struct vm_area_struct *vma)
++{
++	struct binder_stats_user_context *ctx = filp->private_data;
++	int ret = -EINVAL;
++
++	/* ioctl may fault on a user pointer while holding the driver mutex. */
++	if (!mutex_trylock(&g_binder_stats_driver.lock))
++		return -EAGAIN;
++	if (ctx->user_binder_stats) {
++		ret = remap_vmalloc_range(vma, ctx->user_binder_stats, vma->vm_pgoff);
++		if (!ret) {
++			vma->vm_ops = &binder_stats_mmap_vmops;
++			binder_stats_mmap_open(vma);
++		}
++	}
++	mutex_unlock(&g_binder_stats_driver.lock);
++	return ret;
+ }
+ 
+ static long binder_stats_driver_ioctl(struct file *filp, unsigned int cmd, unsigned long arg) {
+@@ -1163,155 +1124,84 @@
+ 	.open = binder_stats_driver_open,
+ 	.release = binder_stats_driver_release,
+ 	.unlocked_ioctl = binder_stats_driver_ioctl,
++#ifdef CONFIG_COMPAT
++	.compat_ioctl = compat_ptr_ioctl,
++#endif
+ 	.mmap = binder_stats_driver_mmap,
+ };
+ 
+-void binder_proc_transaction_hook(void *data,
+-	struct task_struct *caller_task, struct task_struct *binder_proc_task, struct task_struct *binder_th_task,
+-	int node_debug_id, struct binder_transaction *t, bool pending_async) {
+-	unsigned long flags;
+-	struct binder_stats_handle_name_node *handle_name_tmp;
+-	struct binder_stats_handle_name_node *handle_name_find;
+-	struct binder_notify bn;
+-	bool stats_flag;
+-
+-	if (NULL == caller_task || NULL == binder_proc_task)
+-		return;
+-
+-	if (!g_binder_stats_driver.regist_binder_stats_flag)
+-		return;
+-
+-	memset(&bn, 0, sizeof(bn));
+-	stats_flag = false;
+-	if (g_binder_stats_driver.srvmgr_tgid == task_tgid_nr(binder_proc_task)) {
+-		strncpy(bn.service_name, binder_proc_task->comm, TASK_COMM_LEN);
+-		bn.service_name[TASK_COMM_LEN-1] = '\0';
+-		stats_flag = true;
+-	} else {
+-		spin_lock_irqsave(&g_binder_stats_driver.srv_name_lock, flags);
+-		handle_name_find = NULL;
+-		hash_for_each_possible(g_binder_stats_driver.debug_id_name_hash, handle_name_tmp, hentry_debug_id, node_debug_id) {
+-			if (handle_name_tmp->node_debug_id == node_debug_id)
+-				handle_name_find = handle_name_tmp;
+-		}
+-		if (NULL != handle_name_find) {
+-			strncpy(bn.service_name, handle_name_find->service_name, OPLUS_MAX_SERVICE_NAME_LEN);
+-			bn.service_name[OPLUS_MAX_SERVICE_NAME_LEN-1] = '\0';
+-			stats_flag = true;
+-		} else {
+-			strncpy(bn.service_name, "", OPLUS_MAX_SERVICE_NAME_LEN);
+-		}
+-		spin_unlock_irqrestore(&g_binder_stats_driver.srv_name_lock, flags);
+-	}
+-
+-	if (stats_flag) {
+-		bn.caller_task = caller_task;
+-		bn.pending_async = pending_async;
+-		if (NULL != binder_th_task) {
+-			BINDER_STATS_LOGI("BDS_TRAN %d(%s) -> %d(%s) %d(%s) %d(%s)\n", caller_task->pid, caller_task->comm,
+-								node_debug_id, bn.service_name,
+-								binder_proc_task->pid, binder_proc_task->comm, binder_th_task->pid, binder_th_task->comm);
+-			bn.binder_task = binder_th_task;
+-		} else {
+-			BINDER_STATS_LOGI("BDS_TRAN %d(%s) -> %d(%s) %d(%s)\n", caller_task->pid, caller_task->comm,
+-								node_debug_id, bn.service_name,
+-								binder_proc_task->pid, binder_proc_task->comm);
+-			bn.binder_task = binder_proc_task;
+-		}
+-		store_binder_stats_to_kernel(&bn);
+-	}
+-}
+-
+-void binder_new_ref_hool(void *data,
+-	struct task_struct *proc, uint32_t ref_desc, int node_debug_id) {
+-	unsigned long flags;
+-	struct binder_stats_handle_name_node *handle_name_tmp;
+-	struct binder_stats_handle_name_node *handle_name_find;
+-	struct binder_stats_handle_name_node *handle_name_new;
+-	int tgid;
+-
+-	if (NULL == proc)
+-		return;
+-
+-	tgid = task_tgid_nr(proc);
+-
+-	if (g_binder_stats_driver.srvmgr_tgid < 0 || g_binder_stats_driver.srvmgr_tgid != tgid) {
+-		BINDER_STATS_LOGI("BDS_IGN ignored! srvmgr_tgid:%d proc_tgid:%d\n", g_binder_stats_driver.srvmgr_tgid, tgid);
+-		return;
+-	}
+-
+-	handle_name_new = kmalloc(sizeof(struct binder_stats_handle_name_node), GFP_ATOMIC);
+-	if (NULL == handle_name_new) {
+-		BINDER_STATS_LOGE("handle_name_new error!\n");
+-		return;
+-	}
+-	memset(handle_name_new, 0, sizeof(struct binder_stats_handle_name_node));
+-
+-	spin_lock_irqsave(&g_binder_stats_driver.srv_name_lock, flags);
+-
+-	handle_name_find = NULL;
+-	hash_for_each_possible(g_binder_stats_driver.handle_name_hash, handle_name_tmp, hentry_handle, ref_desc) {
+-		if (handle_name_tmp->handle == ref_desc)
+-			handle_name_find = handle_name_tmp;
+-	}
+-
+-	if (NULL == handle_name_find) {
+-		handle_name_new->handle = ref_desc;
+-		handle_name_new->node_debug_id = node_debug_id;
+-		strncpy(handle_name_new->service_name, "", OPLUS_MAX_SERVICE_NAME_LEN);
+-		hash_add(g_binder_stats_driver.handle_name_hash, &handle_name_new->hentry_handle, ref_desc);
+-		hash_add(g_binder_stats_driver.debug_id_name_hash, &handle_name_new->hentry_debug_id, node_debug_id);
+-	} else {
+-		handle_name_find->node_debug_id = node_debug_id;
+-	}
+-
+-	spin_unlock_irqrestore(&g_binder_stats_driver.srv_name_lock, flags);
+-
+-	if (NULL != handle_name_find && NULL != handle_name_new) {
+-		BINDER_STATS_LOGE("BDS_NEW_BUG tgid:%d ref_desc:%u node_debug_id:%d\n", task_tgid_nr(proc), ref_desc, node_debug_id);
+-		kfree(handle_name_new);
+-	} else {
+-		BINDER_STATS_LOGI("BDS_NEW tgid:%d ref_desc:%u node_debug_id:%d\n", task_tgid_nr(proc), ref_desc, node_debug_id);
+-	}
+-}
+-
+-void binder_del_ref_hook(void *data,
+-	struct task_struct *proc, uint32_t ref_desc) {
+-	unsigned long flags;
+-	struct binder_stats_handle_name_node *handle_name_tmp;
+-	struct binder_stats_handle_name_node *handle_name_find;
+-	int tgid;
+-
+-	if (NULL == proc)
+-		return;
+-
+-	tgid = task_tgid_nr(proc);
+-
+-	if (g_binder_stats_driver.srvmgr_tgid < 0 || g_binder_stats_driver.srvmgr_tgid != tgid) {
+-		BINDER_STATS_LOGI("BDS_IGN ignored! srvmgr_tgid:%d proc_tgid:%d\n", g_binder_stats_driver.srvmgr_tgid, tgid);
+-		return;
+-	}
+-
+-	spin_lock_irqsave(&g_binder_stats_driver.srv_name_lock, flags);
+-
+-	handle_name_find = NULL;
+-	hash_for_each_possible(g_binder_stats_driver.handle_name_hash, handle_name_tmp, hentry_handle, ref_desc) {
+-		if (virt_addr_valid(handle_name_tmp) && handle_name_tmp->handle == ref_desc)
+-			handle_name_find = handle_name_tmp;
+-	}
+-	if (NULL != handle_name_find) {
+-		hash_del(&handle_name_find->hentry_handle);
+-		hash_del(&handle_name_find->hentry_debug_id);
+-	}
+-
+-	spin_unlock_irqrestore(&g_binder_stats_driver.srv_name_lock, flags);
+-
+-	if (NULL != handle_name_find) {
+-		BINDER_STATS_LOGI("BDS_DEL tgid:%d ref_desc:%u\n", tgid, ref_desc);
+-		kfree(handle_name_find);
+-	} else {
+-		BINDER_STATS_LOGE("BDS_DEL_BUG tgid:%d not found ref_desc:%u\n", tgid, ref_desc);
+-	}
++static void binder_proc_transaction_hook(void *data, struct task_struct *caller,
++					 struct task_struct *proc, struct task_struct *receiver,
++					 unsigned long node_id)
++{
++	struct binder_stats_driver *drv = &g_binder_stats_driver;
++	struct binder_stats_handle_name_node *entry;
++	struct binder_notify bn = { .caller_task = caller, .binder_task = receiver };
++	unsigned long flags;
++
++	if (list_empty(&drv->user_list_head))
++		return;
++
++	if (READ_ONCE(drv->srvmgr_tgid) == task_tgid_nr(proc)) {
++		strscpy_pad(bn.service_name, proc->comm, TASK_COMM_LEN);
++	} else {
++		spin_lock_irqsave(&drv->srv_name_lock, flags);
++		hash_for_each_possible(drv->debug_id_name_hash, entry, hentry_debug_id, node_id) {
++			if (entry->node_debug_id == node_id) {
++				strscpy_pad(bn.service_name, entry->service_name, sizeof(bn.service_name));
++				break;
++			}
++		}
++		spin_unlock_irqrestore(&drv->srv_name_lock, flags);
++	}
++	if (bn.service_name[0])
++		store_binder_stats_to_kernel(&bn);
++}
++
++static void binder_new_ref_hook(void *data, struct task_struct *proc, u32 handle,
++				unsigned long node_id)
++{
++	struct binder_stats_driver *drv = &g_binder_stats_driver;
++	struct binder_stats_handle_name_node *entry;
++	unsigned long flags;
++
++	if (READ_ONCE(drv->srvmgr_tgid) != task_tgid_nr(proc))
++		return;
++	entry = kzalloc(sizeof(*entry), GFP_ATOMIC);
++	if (!entry)
++		return;
++	entry->handle = handle;
++	entry->node_debug_id = node_id;
++	spin_lock_irqsave(&drv->srv_name_lock, flags);
++	if (drv->srvmgr_tgid == task_tgid_nr(proc)) {
++		hash_add(drv->handle_name_hash, &entry->hentry_handle, handle);
++		hash_add(drv->debug_id_name_hash, &entry->hentry_debug_id, node_id);
++		entry = NULL;
++	}
++	spin_unlock_irqrestore(&drv->srv_name_lock, flags);
++	kfree(entry);
++}
++
++static void binder_del_ref_hook(void *data, struct task_struct *proc, u32 handle)
++{
++	struct binder_stats_driver *drv = &g_binder_stats_driver;
++	struct binder_stats_handle_name_node *entry;
++	unsigned long flags;
++
++	if (READ_ONCE(drv->srvmgr_tgid) != task_tgid_nr(proc))
++		return;
++	spin_lock_irqsave(&drv->srv_name_lock, flags);
++	if (drv->srvmgr_tgid == task_tgid_nr(proc)) {
++		hash_for_each_possible(drv->handle_name_hash, entry, hentry_handle, handle) {
++			if (entry->handle != handle)
++				continue;
++			hash_del(&entry->hentry_handle);
++			hash_del(&entry->hentry_debug_id);
++			kfree(entry);
++			break;
++		}
++	}
++	spin_unlock_irqrestore(&drv->srv_name_lock, flags);
+ }
+ 
+ #if defined(BINDER_STATS_DEBUGFS)
+@@ -1385,22 +1275,26 @@
+ #endif
+ 
+ 	if (IS_ERR(g_binder_stats_driver.dev_class)) {
+-		BINDER_STATS_LOGE("create class g_binder_stats_driver.dev_class error\n");
+-		goto destroy_cdev;
+-	}
+-
+-	g_binder_stats_driver.device = device_create(g_binder_stats_driver.dev_class,
+-		NULL, g_binder_stats_driver.dev, NULL, "binder_stats");
+-	if (IS_ERR(g_binder_stats_driver.device)) {
+-		BINDER_STATS_LOGE("device_create g_binder_stats_driver.device error\n");
+-		goto destroy_class;
+-	}
+-
+-	g_binder_stats_driver.regist_binder_stats_flag = false;
+-
+-	register_trace_android_vh_binder_proc_transaction(binder_proc_transaction_hook, NULL);
+-	register_trace_android_vh_binder_new_ref(binder_new_ref_hool, NULL);
+-	register_trace_android_vh_binder_del_ref(binder_del_ref_hook, NULL);
++		err = PTR_ERR(g_binder_stats_driver.dev_class);
++		goto destroy_cdev;
++	}
++
++	err = register_trace_android_vh_op13_binder_del_ref(binder_del_ref_hook, NULL);
++	if (err)
++		goto destroy_class;
++	err = register_trace_android_vh_op13_binder_new_ref(binder_new_ref_hook, NULL);
++	if (err)
++		goto unregister_del;
++	err = register_trace_android_vh_op13_binder_transaction(binder_proc_transaction_hook, NULL);
++	if (err)
++		goto unregister_new;
++
++	g_binder_stats_driver.device = device_create(g_binder_stats_driver.dev_class,
++		NULL, g_binder_stats_driver.dev, NULL, "binder_stats");
++	if (IS_ERR(g_binder_stats_driver.device)) {
++		err = PTR_ERR(g_binder_stats_driver.device);
++		goto unregister_transaction;
++	}
+ 
+ #if defined(BINDER_STATS_DEBUGFS)
+ 	g_binder_stats_driver.d_folder_binder_stats = debugfs_create_dir("binder_stats", NULL);
+@@ -1411,6 +1305,13 @@
+ 
+ 	return 0;
+ 
++unregister_transaction:
++	unregister_trace_android_vh_op13_binder_transaction(binder_proc_transaction_hook, NULL);
++unregister_new:
++	unregister_trace_android_vh_op13_binder_new_ref(binder_new_ref_hook, NULL);
++unregister_del:
++	unregister_trace_android_vh_op13_binder_del_ref(binder_del_ref_hook, NULL);
++	tracepoint_synchronize_unregister();
+ destroy_class:
+ 	class_destroy(g_binder_stats_driver.dev_class);
+ 
+@@ -1421,7 +1322,7 @@
+ 	unregister_chrdev_region(g_binder_stats_driver.dev, 1);
+ 
+ fail:
+-	return -1;
++	return err;
+ }
+ 
+ 
+@@ -1432,9 +1333,11 @@
+ 	if (g_binder_stats_driver.d_folder_binder_stats)
+ 		debugfs_remove(g_binder_stats_driver.d_folder_binder_stats);
+ #endif
+-	unregister_trace_android_vh_binder_proc_transaction(binder_proc_transaction_hook, NULL);
+-	unregister_trace_android_vh_binder_new_ref(binder_new_ref_hool, NULL);
+-	unregister_trace_android_vh_binder_del_ref(binder_del_ref_hook, NULL);
++	unregister_trace_android_vh_op13_binder_transaction(binder_proc_transaction_hook, NULL);
++	unregister_trace_android_vh_op13_binder_new_ref(binder_new_ref_hook, NULL);
++	unregister_trace_android_vh_op13_binder_del_ref(binder_del_ref_hook, NULL);
++	tracepoint_synchronize_unregister();
++	binder_stats_clear_handles();
+ 	if (g_binder_stats_driver.dev_class) {
+ 		device_destroy(g_binder_stats_driver.dev_class, g_binder_stats_driver.dev);
+ 		class_destroy(g_binder_stats_driver.dev_class);

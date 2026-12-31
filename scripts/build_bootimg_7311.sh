@@ -23,6 +23,14 @@ export KBUILD_BUILD_HOST=build-host KBUILD_BUILD_USER=build-user KBUILD_BUILD_VE
 export KBUILD_BUILD_TIMESTAMP="$(git -C "$ROOT/src/common" show -s --format=%cD stable-tip)"
 
 KMAKE=(make -C "$C" O="$O" ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION= KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__)
+. "$ROOT/scripts/build_mode_7311.sh"
+exec 8>"$O/.buildlock"
+flock -n 8 || { echo "GKI build in progress" >&2; exit 1; }
+# This entry consumes a prebuilt GKI and verified Audcam stage. Never
+# change the LTO choice during a relink to fit the requested mode.
+op13_require_kernel
+op13_require_stage "$AUDCAM_WORK/logs"
+op13_prepare_gki_make relink
 
 test "$(head -1 "$O/include/config/kernel.release")" = "$REL"
 test -s "$AUDCAM_WORK/verified.tsv"
@@ -31,7 +39,8 @@ test -d "$MOD_SRC/updates" && test -d "$MOD_SRC/kernel"
 
 RAMOOPS_ADDR=${RAMOOPS_ADDR:-0xdffdbf000}
 RAMOOPS="op13_ramoops=0x240000@${RAMOOPS_ADDR} ramoops.mem_address=${RAMOOPS_ADDR} ramoops.mem_size=0x240000 ramoops.console_size=0x40000 ramoops.pmsg_size=0x200000 ramoops.record_size=0 ramoops.ftrace_size=0 ramoops.mem_type=0 ramoops.ecc=0 loglevel=7 ramoops.console_pin=98304"
-BASE="printk.devkmsg=on log_buf_len=16M sysctl.kernel.panic_on_oops=0 panic=5 android_arch_task_struct_size=512 sched_proxy_exec=0 erofs.reserved_pages=64 restrict_cma_redirect=false sysctl.kernel.sched_util_clamp_min_rt_default=0 fw_devlink=on"
+# Leave devkmsg at its ratelimited default so userspace can still tune it.
+BASE="log_buf_len=16M sysctl.kernel.panic_on_oops=0 panic=5 android_arch_task_struct_size=512 sched_proxy_exec=0 erofs.reserved_pages=64 restrict_cma_redirect=false sysctl.kernel.sched_util_clamp_min_rt_default=0 fw_devlink=on"
 [ "$LOGGER" = 1 ] && BASE="$BASE $RAMOOPS"
 FULL="op13_modload_tolerate=1 driver_async_probe=synaptics_tcm_spi,synaptics_tcm_hbp oplus_bsp_synaptics_tcm2.async_probe=1 msm_drm.k618_bl_level=1433 $BASE"
 [ "$LOGGER" = 1 ] && FULL="op13_deadline=60 op13_hold_reboot=1 $FULL panic=0"
@@ -159,12 +168,15 @@ EOF
 
 mkdir -p "$B/full"
 python3 -I "$ROOT/scripts/mklists.py" "$T/rd/lib/modules" "$ST" "$B/full" "$B/late-extras.list"
+op13_hold_fs_log "$T/rd/lib/modules"
 # Preserve the unfiltered order for bisection. The PJZ110 test4b all1/all2
 # boots reset before ADB. all3 boots with the eight trace modules held back.
 if [[ $VARIANT == test4b && ${OP13_LOAD_TRACE:-0} != 1 ]]; then
     python3 -I "$ROOT/scripts/hold_trace_7311.py" "$T/rd/lib/modules" "$B/full"
 fi
-python3 -I "$ROOT/scripts/k618_stage_crc.py" "$O/Module.symvers" "$T/rd/lib/modules" > "$B/crc.txt"
+crc_args=()
+if [[ $OP13_FULL_LTO == 1 ]]; then crc_args+=(--strict); fi
+python3 -I "$ROOT/scripts/k618_stage_crc.py" "${crc_args[@]}" "$O/Module.symvers" "$T/rd/lib/modules" > "$B/crc.txt"
 tail -12 "$B/crc.txt"
 
 # 7. Build initramfs-full.cpio and relink Image with ZSTD + built-in CMDLINE
@@ -204,13 +216,18 @@ else
         --set-str CMDLINE "$GKI_CMDLINE"
 fi
 "${KMAKE[@]}" olddefconfig > /dev/null
+op13_require_mode "$O/.config"
+op13_require_stage "$AUDCAM_WORK/logs"
+if grep -Fxq CONFIG_AUTOFDO_CLANG=y "$O/.config"; then sha256sum -c "$O/autofdo.sha256"; fi
 grep -qxF "CONFIG_INITRAMFS_COMPRESSION_ZSTD=y" "$O/.config" \
     || { echo "build_bootimg_7311: INITRAMFS_COMPRESSION_ZSTD did not take"; exit 1; }
 
-"${KMAKE[@]}" -j"$JOBS" Image > "$B/relink.log" 2>&1 || { tail -30 "$B/relink.log"; exit 1; }
+"${GKI_MAKE[@]}" -j"$JOBS" Image > "$B/relink.log" 2>&1 || { tail -30 "$B/relink.log"; exit 1; }
 cmp -s <(awk -F'\t' '$3 == "vmlinux"' "$B/Module.symvers.before" | sort) <(sort "$O/vmlinux.symvers") \
     || { echo "build_bootimg_7311: relink changed vmlinux.symvers!"; exit 1; }
 
+op13_require_kernel
+op13_gki_identity > "$B/op13-gki.id"
 cp "$O/arch/arm64/boot/Image" "$B/Image.full"
 python3 "$ROOT/tools/mkbootimg/mkbootimg.py" --header_version 4 --kernel "$B/Image.full" \
     --cmdline "$CMDLINE" -o "$B/boot-full.img"

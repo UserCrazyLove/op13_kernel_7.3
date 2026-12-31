@@ -11,7 +11,9 @@ from zipfile import BadZipFile, ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / 'tools/bushi_addon'
-VERSIONS = {'cvchg': 'v2.4.3', 'uvctl': 'v13.0.0'}
+VERSIONS = {'cvchg': 'v2.5.0', 'uvctl': 'v13.0.0'}
+CVCHG_REV = '70e50ee0ba27ff36c0907ee7fad1d74084311d8f'
+CVCHG_SHA256 = 'a23d466612e0a69fa1069c0d30743a57896bbf5ae2a19439b76c9a3a64f5bcec'
 EXECUTABLES = {
     'system/vendor/bin/modprobe',
     'cvchg/bin/cvchg',
@@ -57,6 +59,15 @@ def add_companion(files, out, release, part, version):
         payload = z.read(binary)
         if not payload.startswith(b'\x7fELF'):
             raise ValueError(f'{part}/{binary}: expected an ELF executable')
+        if part == 'cvchg':
+            build = z.read('BUILD.txt').decode().splitlines()
+            if (f'version={version}-bushi' not in props or
+                    f'Upstream https://github.com/aapplle/op13-cvchg/commit/{CVCHG_REV}' not in build or
+                    'ko_abi=10' not in build or
+                    f'cvchg.ko.sha256={sha256(ko).hexdigest()}' not in build):
+                raise ValueError(f'{source}: wrong cvchg revision, ABI or driver digest')
+            if sha256(payload).hexdigest() != CVCHG_SHA256:
+                raise ValueError(f'{source}: unexpected cvchg controller digest')
         files[f'{part}/bin/{part}'] = payload
         files[f'{part}/{driver}'] = ko
         for name in ('BUILD.txt', f'{part}.conf'):
@@ -114,6 +125,10 @@ def main():
                 if name.endswith('.sh') or (executable and data.startswith(b'#!')):
                     if b'\r' in data:
                         raise ValueError(f'CRLF found in shell script: {name}')
+                    # sh -n accepts malformed parameter expansions in uncalled functions.
+                    for line_no, line in enumerate(data.splitlines(), 1):
+                        if b'${{' in line and not line.lstrip().startswith(b'#'):
+                            raise ValueError(f'Invalid shell parameter expansion: {name}:{line_no}')
                     if subprocess.run([shell, '-n'], input=data).returncode:
                         raise ValueError(f'Shell syntax check failed: {name}')
                 info = ZipInfo(name)

@@ -1,6 +1,6 @@
 #!/system/bin/sh
 SKIPUNZIP=0
-ui_print "- bushi.love 7.3 综合模块 v1.0.0-bushi"
+ui_print "- bushi.love 7.3 综合模块 v1.0.0-bushi-gpu1"
 [ "$(getprop ro.product.model)" = PJZ110 ] || abort "! 仅支持一加 13 PJZ110"
 case "$(uname -r)" in
     '@RELEASE@') ;;
@@ -30,7 +30,11 @@ for f in "$old"/*.conf "$old"/.cvchg_disabled "$old"/.uvctl_disabled; do
     [ ! -e "$f" ] || copy_file "$f" "$MODPATH/${f##*/}"
 done
 copy_tree "$old/data" "$MODPATH/data"
-rm -rf "$MODPATH/data/.walt_lock" "$MODPATH/data/.walt_lock.reclaim"
+for domain in walt ufs charge cvchg gpu; do
+    rm -rf "$MODPATH/data/.${domain}_lock" "$MODPATH/data/.${domain}_lock.reclaim"
+done
+# Ownership snapshots refer to nodes from the previous boot only.
+rm -rf "$MODPATH/data/.charge_state"
 rm -f "$MODPATH/data/.active_session" "$MODPATH/data/.tz_cache" "$MODPATH/data/.curr_unit" \
     "$MODPATH/data/.thermal_active" "$MODPATH/data/.thermal_tripped" "$MODPATH/data/.svooc_active" "$MODPATH/data/.walt.lock"
 mkdir -p "$MODPATH/data/logs"
@@ -76,11 +80,13 @@ for part in cvchg uvctl; do
     done
     if [ "$part" = cvchg ]; then
         if [ "$migrated" = 0 ]; then
-            MODDIR="$dst" "$dst/bin/cvchg" init-conf || abort "! 无法初始化快充配置"
+            MODULES_ROOT="$MODPATH" MODDIR="$dst" "$dst/bin/cvchg" init-conf || abort "! 无法初始化快充配置"
         elif grep -q '^CAP_MAX=' "$dst/cvchg.conf" && ! grep -q '^UFCS_CAP_MAX=' "$dst/cvchg.conf"; then
             sed -i 's/^CAP_MAX=/UFCS_CAP_MAX=/' "$dst/cvchg.conf" || abort "! 快充配置迁移失败"
         fi
-        MODDIR="$dst" "$dst/bin/cvchg" check-conf || abort "! 请检查快充配置"
+        sh "$MODPATH/bin/cvchg_guard.sh" "$dst/cvchg.conf" install ||
+            abort "! 请先在旧 cvchg 中关闭内置解容及 PPS 解锁，再迁移到综合模块"
+        MODULES_ROOT="$MODPATH" MODDIR="$dst" "$dst/bin/cvchg" check-conf || abort "! 请检查快充配置"
     elif [ "$migrated" = 0 ]; then
         ui_print "- 首次安装解容，默认启用 A1 2800 mV，保留系统电量显示"
     fi

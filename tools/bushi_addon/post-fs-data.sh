@@ -28,7 +28,13 @@ select_memcomp() {
 select_memcomp
 
 # Session and thermal markers describe kernel state from one boot only.
-rm -rf "$MODDIR/data/.walt_lock" "$MODDIR/data/.walt_lock.reclaim"
+rm -rf "$MODDIR/data/.walt_lock" "$MODDIR/data/.walt_lock.reclaim" \
+    "$MODDIR/data/.ufs_lock" "$MODDIR/data/.ufs_lock.reclaim"
+for domain in charge cvchg gpu; do
+    rm -rf "$MODDIR/data/.${domain}_lock" "$MODDIR/data/.${domain}_lock.reclaim"
+done
+# Keep the GPU attempt record across boots. The service consumes it only
+# after Android supplies a boot reason and KGSL has published its capability.
 rm -f "$MODDIR/data/.active_session" "$MODDIR/data/.tz_cache" "$MODDIR/data/.curr_unit" \
     "$MODDIR/data/.thermal_active" "$MODDIR/data/.thermal_tripped" "$MODDIR/data/.svooc_active"
 

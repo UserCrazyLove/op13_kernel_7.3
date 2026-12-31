@@ -1,0 +1,195 @@
+--- /dev/null
++++ b/include/trace/hooks/op13_midas.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#undef TRACE_SYSTEM
++#define TRACE_SYSTEM op13_midas
++#define TRACE_INCLUDE_PATH trace/hooks
++
++#if !defined(_TRACE_HOOK_OP13_MIDAS_H) || defined(TRACE_HEADER_MULTI_READ)
++#define _TRACE_HOOK_OP13_MIDAS_H
++#include <trace/hooks/vendor_hooks.h>
++
++struct task_struct;
++
++DECLARE_HOOK(android_vh_op13_binder_transaction,
++	TP_PROTO(struct task_struct *caller, struct task_struct *proc,
++		 struct task_struct *receiver, unsigned long node_id),
++	TP_ARGS(caller, proc, receiver, node_id));
++DECLARE_HOOK(android_vh_op13_binder_new_ref,
++	TP_PROTO(struct task_struct *proc, u32 handle, unsigned long node_id),
++	TP_ARGS(proc, handle, node_id));
++DECLARE_HOOK(android_vh_op13_binder_del_ref,
++	TP_PROTO(struct task_struct *proc, u32 handle),
++	TP_ARGS(proc, handle));
++
++#endif
++#include <trace/define_trace.h>
+--- a/include/trace/hooks/cpufreq.h
++++ b/include/trace/hooks/cpufreq.h
+@@ -10,6 +10,11 @@
+ #include <trace/hooks/vendor_hooks.h>
+ 
+ struct cpufreq_policy;
++struct task_struct;
++
++DECLARE_HOOK(android_vh_cpufreq_acct_update_power,
++	TP_PROTO(u64 cputime, struct task_struct *p, unsigned int state),
++	TP_ARGS(cputime, p, state));
+ 
+ DECLARE_RESTRICTED_HOOK(android_rvh_show_max_freq,
+ 	TP_PROTO(struct cpufreq_policy *policy, unsigned int *max_freq),
+--- a/drivers/cpufreq/cpufreq_times.c
++++ b/drivers/cpufreq/cpufreq_times.c
+@@ -15,6 +15,7 @@
+ 
+ #include <linux/cpufreq.h>
+ #include <linux/cpufreq_times.h>
++#include <trace/hooks/cpufreq.h>
+ #include <linux/jiffies.h>
+ #include <linux/sched.h>
+ #include <linux/seq_file.h>
+@@ -146,6 +147,8 @@
+ 	    p->time_in_state)
+ 		p->time_in_state[state] += cputime;
+ 	spin_unlock_irqrestore(&task_time_in_state_lock, flags);
++
++	trace_android_vh_cpufreq_acct_update_power(cputime, p, state);
+ }
+ 
+ static int cpufreq_times_get_index(struct cpu_freqs *freqs, unsigned int freq)
+--- a/drivers/android/vendor_hooks.c
++++ b/drivers/android/vendor_hooks.c
+@@ -39,6 +39,7 @@
+ #include <trace/hooks/mm.h>
+ #include <trace/hooks/mpam.h>
+ #include <trace/hooks/net.h>
++#include <trace/hooks/op13_midas.h>
+ #include <trace/hooks/pci.h>
+ #include <trace/hooks/pm_domain.h>
+ #include <trace/hooks/power.h>
+@@ -68,6 +69,10 @@
+  */
+ 
+ /* keep-sorted start */
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_cpufreq_acct_update_power);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_op13_binder_transaction);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_op13_binder_new_ref);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_op13_binder_del_ref);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_alloc_workqueue);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_arm64_serror_panic);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_bitmap_find_best_next_area);
+--- a/drivers/android/binder/rust_binder_events.c
++++ b/drivers/android/binder/rust_binder_events.c
+@@ -7,6 +7,28 @@
+  */
+ 
+ #include "rust_binder.h"
++#include <trace/hooks/op13_midas.h>
++
++void op13_midas_transaction(struct task_struct *caller, struct task_struct *proc,
++			    struct task_struct *receiver, unsigned long node_id);
++void op13_midas_new_ref(struct task_struct *proc, u32 handle, unsigned long node_id);
++void op13_midas_del_ref(struct task_struct *proc, u32 handle);
++
++void op13_midas_transaction(struct task_struct *caller, struct task_struct *proc,
++			    struct task_struct *receiver, unsigned long node_id)
++{
++	trace_android_vh_op13_binder_transaction(caller, proc, receiver, node_id);
++}
++
++void op13_midas_new_ref(struct task_struct *proc, u32 handle, unsigned long node_id)
++{
++	trace_android_vh_op13_binder_new_ref(proc, handle, node_id);
++}
++
++void op13_midas_del_ref(struct task_struct *proc, u32 handle)
++{
++	trace_android_vh_op13_binder_del_ref(proc, handle);
++}
+ 
+ const char * const binder_command_strings[] = {
+ 	"BC_TRANSACTION",
+--- a/drivers/android/binder/trace.rs
++++ b/drivers/android/binder/trace.rs
+@@ -26,6 +26,32 @@
+     unsafe fn binder_return(ret: u32);
+ }
+ 
++unsafe extern "C" {
++    fn op13_midas_transaction(
++        caller: *mut core::ffi::c_void,
++        proc: *mut core::ffi::c_void,
++        receiver: *mut core::ffi::c_void,
++        node_id: usize,
++    );
++    fn op13_midas_new_ref(proc: *mut core::ffi::c_void, handle: u32, node_id: usize);
++    fn op13_midas_del_ref(proc: *mut core::ffi::c_void, handle: u32);
++}
++
++pub(crate) fn midas_transaction(caller: &Task, proc: &Task, receiver: &Task, node_id: usize) {
++    // SAFETY: The tasks are pinned for this synchronous callback. No pointers escape.
++    unsafe { op13_midas_transaction(caller.as_ptr().cast(), proc.as_ptr().cast(), receiver.as_ptr().cast(), node_id) }
++}
++
++pub(crate) fn midas_new_ref(proc: &Task, handle: u32, node_id: usize) {
++    // SAFETY: The process owns the task throughout the atomic callback.
++    unsafe { op13_midas_new_ref(proc.as_ptr().cast(), handle, node_id) }
++}
++
++pub(crate) fn midas_del_ref(proc: &Task, handle: u32) {
++    // SAFETY: The process owns the task throughout the atomic callback.
++    unsafe { op13_midas_del_ref(proc.as_ptr().cast(), handle) }
++}
++
+ #[inline]
+ fn raw_transaction(t: &Transaction) -> rust_binder_transaction {
+     ptr::from_ref(t).cast_mut().cast()
+--- a/drivers/android/binder/process.rs
++++ b/drivers/android/binder/process.rs
+@@ -949,9 +949,11 @@
+         // `info_node` into the right node's `refs` list.
+         unsafe { info_proc.node_ref2().node.insert_node_info(info_node) };
+ 
+-        by_node_slot.insert(handle, reserve1);
+-        by_handle_slot.insert(info_proc, reserve2);
+-        unused_id.acquire();
++        let node_id = info_proc.node_ref2().node.debug_id;
++        by_node_slot.insert(handle, reserve1);
++        by_handle_slot.insert(info_proc, reserve2);
++        unused_id.acquire();
++        crate::trace::midas_new_ref(&self.task, handle, node_id);
+         Ok(handle)
+     }
+ 
+@@ -1041,6 +1043,7 @@
+ 
+                 _to_free_by_handle = refs.by_handle.remove_node(&handle);
+                 _to_free_by_node = refs.by_node.remove_node(&id);
++                crate::trace::midas_del_ref(&self.task, handle);
+                 refs.handle_is_present.release_id(handle as usize);
+ 
+                 if let Some(shrink) = refs.handle_is_present.shrink_request() {
+@@ -1504,6 +1507,8 @@
+             // SAFETY: We are removing the `NodeRefInfo` from the right node.
+             unsafe { info.node_ref2().node.remove_node_info(info) };
+ 
++            crate::trace::midas_del_ref(&self.task, info.handle);
++
+             // Clear death notifications from the nodes (that belong to a different process).
+             // No need to remove them from `info` as we clear info below.
+             if let Some(death) = info.death().as_ref() {
+--- a/drivers/android/binder/transaction.rs
++++ b/drivers/android/binder/transaction.rs
+@@ -627,6 +627,11 @@
+ 
+         self.drop_outstanding_txn();
+ 
++        if let Some(node) = &self.target_node {
++            crate::trace::midas_transaction(
++                &self.from.task, &self.to.task, &thread.task, node.debug_id,
++            );
++        }
+         crate::trace::trace_transaction_received(&self);
+ 
+         // When this is not a reply and not a oneway transaction, update `current_transaction`. If
