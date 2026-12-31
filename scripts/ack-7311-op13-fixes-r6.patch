@@ -1,0 +1,26 @@
+diff --git a/drivers/hwtracing/coresight/coresight-funnel.c b/drivers/hwtracing/coresight/coresight-funnel.c
+--- a/drivers/hwtracing/coresight/coresight-funnel.c
++++ b/drivers/hwtracing/coresight/coresight-funnel.c
+@@ -307,6 +307,8 @@
+ 
+ static const struct dev_pm_ops funnel_dev_pm_ops = {
+ 	SET_RUNTIME_PM_OPS(funnel_runtime_suspend, funnel_runtime_resume, NULL)
++	/* op13: sync runtime PM across s2idle to avoid double-disabling qdss clk */
++	SET_NOIRQ_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+ };
+ 
+ static int funnel_platform_probe(struct platform_device *pdev)
+diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
+--- a/security/selinux/hooks.c
++++ b/security/selinux/hooks.c
+@@ -4574,6 +4574,10 @@ static int selinux_kernel_load_from_file(struct file *file, u32 requested)
+ 	u32 sid = current_sid();
+ 	int rc;
+ 
++	/* op13: only module_load is checked, as on 6.6 */
++	if (requested != SYSTEM__MODULE_LOAD)
++		return 0;
++
+ 	if (file == NULL)
+ 		return avc_has_perm(sid, sid, SECCLASS_SYSTEM, requested, NULL);
+ 

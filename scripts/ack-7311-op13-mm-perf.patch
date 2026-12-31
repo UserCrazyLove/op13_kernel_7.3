@@ -1,0 +1,205 @@
+diff --git a/mm/compaction.c b/mm/compaction.c
+--- a/mm/compaction.c
++++ b/mm/compaction.c
+@@ -69,9 +69,7 @@
+ #define block_end_pfn(pfn, order)	ALIGN((pfn) + 1, 1UL << (order))
+ 
+ /*
+- * Page order with-respect-to which proactive compaction
+- * calculates external fragmentation, which is used as
+- * the "fragmentation score" of a node/zone.
++ * Upper bound for the target order used to score external fragmentation.
+  */
+ #if defined CONFIG_TRANSPARENT_HUGEPAGE
+ #define COMPACTION_HPAGE_ORDER	HPAGE_PMD_ORDER
+@@ -1941,6 +1939,12 @@
+  * background. It takes values in the range [0, 100].
+  */
+ static unsigned int __read_mostly sysctl_compaction_proactiveness = 20;
++#if defined(CONFIG_ARM64_CONTPTE) && PAGE_SHIFT == 12
++static int sysctl_compact_target_order __read_mostly = 4;
++#else
++static int sysctl_compact_target_order __read_mostly = COMPACTION_HPAGE_ORDER;
++#endif
++static int compact_target_order_max = COMPACTION_HPAGE_ORDER;
+ static int sysctl_extfrag_threshold = 500;
+ static int __read_mostly sysctl_compact_memory;
+ 
+@@ -2214,18 +2218,17 @@
+ }
+ 
+ /*
+- * A zone's fragmentation score is the external fragmentation wrt to the
+- * COMPACTION_HPAGE_ORDER. It returns a value in the range [0, 100].
++ * A zone's fragmentation score is the percentage of free pages that
++ * cannot satisfy an allocation at the proactive target order.
+  */
+ static unsigned int fragmentation_score_zone(struct zone *zone)
+ {
+-	return extfrag_for_order(zone, COMPACTION_HPAGE_ORDER);
++	return extfrag_for_order(zone, READ_ONCE(sysctl_compact_target_order));
+ }
+ 
+ /*
+- * A weighted zone's fragmentation score is the external fragmentation
+- * wrt to the COMPACTION_HPAGE_ORDER scaled by the zone's size. It
+- * returns a value in the range [0, 100].
++ * Weight the fragmentation score by the zone's size. The result is
++ * in the range [0, 100].
+  *
+  * The scaling factor ensures that proactive compaction focuses on larger
+  * zones like ZONE_NORMAL, rather than smaller, specialized zones like
+@@ -3356,6 +3359,15 @@ static const struct ctl_table vm_compaction[] = {
+ 		.extra1		= SYSCTL_ZERO,
+ 		.extra2		= SYSCTL_ONE,
+ 	},
++	{
++		.procname	= "compact_target_order",
++		.data		= &sysctl_compact_target_order,
++		.maxlen		= sizeof(sysctl_compact_target_order),
++		.mode		= 0644,
++		.proc_handler	= proc_dointvec_minmax,
++		.extra1		= SYSCTL_ONE,
++		.extra2		= &compact_target_order_max,
++	},
+ };
+ 
+ static int __init kcompactd_init(void)
+@@ -3365,6 +3377,8 @@ static int __init kcompactd_init(void)
+ 	for_each_node_state(nid, N_MEMORY)
+ 		kcompactd_run(nid);
+ 	register_sysctl_init("vm", vm_compaction);
++	pr_info("kcompactd: proactive compact_target_order=%d\n",
++		READ_ONCE(sysctl_compact_target_order));
+ 	return 0;
+ }
+ subsys_initcall(kcompactd_init)
+diff --git a/mm/page_alloc.c b/mm/page_alloc.c
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -699,6 +699,32 @@
+ 	add_taint(TAINT_BAD_PAGE, LOCKDEP_NOW_UNRELIABLE);
+ }
+ 
++#ifdef CONFIG_TRANSPARENT_HUGEPAGE
++/*
++ * Both high-order PCP lists must use a single order for allocation,
++ * free and drain. Select it before the lists can be populated.
++ */
++#if defined(CONFIG_ARM64_CONTPTE) && PAGE_SHIFT == 12
++/* Sixteen contiguous 4 KiB PTEs cover one 64 KiB range. */
++static unsigned int pcp_thp_order __ro_after_init = 4;
++#else
++static unsigned int pcp_thp_order __ro_after_init = HPAGE_PMD_ORDER;
++#endif
++
++static int __init parse_pcp_thp_order(char *s)
++{
++	unsigned int order;
++
++	if (!s || kstrtouint(s, 0, &order) || order <= PAGE_ALLOC_COSTLY_ORDER ||
++	    order > HPAGE_PMD_ORDER || order > MAX_PAGE_ORDER)
++		return -EINVAL;
++
++	pcp_thp_order = order;
++	return 0;
++}
++early_param("pcp_thp_order", parse_pcp_thp_order);
++#endif
++
+ static inline unsigned int order_to_pindex(int migratetype, int order)
+ {
+ #ifdef CONFIG_CMA
+@@ -726,14 +752,11 @@
+ 
+ static inline int pindex_to_order(unsigned int pindex)
+ {
+-	int order = pindex / MIGRATE_PCPTYPES;
+-
+-	if (IS_ENABLED(CONFIG_TRANSPARENT_HUGEPAGE)) {
+-		if (pindex >= NR_LOWORDER_PCP_LISTS)
+-			order = HPAGE_PMD_ORDER;
+-	}
+-
+-	return order;
++#ifdef CONFIG_TRANSPARENT_HUGEPAGE
++	if (pindex >= NR_LOWORDER_PCP_LISTS)
++		return pcp_thp_order;
++#endif
++	return pindex / MIGRATE_PCPTYPES;
+ }
+ 
+ static inline bool pcp_allowed_order(unsigned int order)
+@@ -741,7 +764,7 @@ static inline bool pcp_allowed_order(unsigned int order)
+ 	if (order <= PAGE_ALLOC_COSTLY_ORDER)
+ 		return true;
+ #ifdef CONFIG_TRANSPARENT_HUGEPAGE
+-	if (is_pmd_order(order))
++	if (order == pcp_thp_order)
+ 		return true;
+ #endif
+ 	return false;
+diff --git a/mm/userfaultfd.c b/mm/userfaultfd.c
+--- a/mm/userfaultfd.c
++++ b/mm/userfaultfd.c
+@@ -3691,6 +3691,10 @@ static __always_inline void wake_userfault(struct userfaultfd_ctx *ctx,
+ 	unsigned seq;
+ 	bool need_wakeup;
+ 
++	/* SIGBUS faults never queue, and UFFDIO_SET_MODE cannot toggle SIGBUS. */
++	if (userfaultfd_features(ctx) & UFFD_FEATURE_SIGBUS)
++		return;
++
+ 	/*
+ 	 * To be sure waitqueue_active() is not reordered by the CPU
+ 	 * before the pagetable update, use an explicit SMP memory
+diff --git a/mm/memory.c b/mm/memory.c
+--- a/mm/memory.c
++++ b/mm/memory.c
+@@ -65,6 +65,7 @@
+ #include <linux/elf.h>
+ #include <linux/gfp.h>
+ #include <linux/migrate.h>
++#include <linux/sizes.h>
+ #include <linux/string.h>
+ #include <linux/shmem_fs.h>
+ #include <linux/memory-tiers.h>
+@@ -5589,6 +5590,26 @@ static vm_fault_t do_anonymous_page(struct vm_fault *vmf)
+ 		goto unlock;
+ 	}
+ 
++	/*
++	 * ART's compacting GC handles missing writes via userfaultfd. Check
++	 * the PTE under its lock before allocating and zeroing a private folio.
++	 */
++	if (unlikely(userfaultfd_missing(vma))) {
++		vmf->pte = pte_offset_map_lock(vma->vm_mm, vmf->pmd, addr,
++					       &vmf->ptl);
++		if (!vmf->pte)
++			goto unlock;
++		if (vmf_pte_changed(vmf)) {
++			update_mmu_tlb(vma, addr, vmf->pte);
++			goto unlock;
++		}
++		ret = check_stable_address_space(vma->vm_mm);
++		if (ret)
++			goto unlock;
++		pte_unmap_unlock(vmf->pte, vmf->ptl);
++		return handle_userfault(vmf, VM_UFFD_MISSING);
++	}
++
+ 	/* Allocate our own private page. */
+ 	ret = vmf_anon_prepare(vmf);
+ 	if (ret)
+@@ -6071,6 +6092,11 @@ static vm_fault_t do_fault_around(struct vm_fault *vmf)
+ 	pgoff_t from_pte, to_pte;
+ 	vm_fault_t ret;
+ 
++	/* Cover 128 KiB of code, preserving disabled or larger windows. */
++	if ((vmf->vma->vm_flags & VM_EXEC) && nr_pages > 1)
++		nr_pages = max_t(pgoff_t, nr_pages,
++				 min_t(pgoff_t, SZ_128K >> PAGE_SHIFT, PTRS_PER_PTE));
++
+ 	/* The PTE offset of the start address, clamped to the VMA. */
+ 	from_pte = max(ALIGN_DOWN(pte_off, nr_pages),
+ 		       pte_off - min(pte_off, vma_off));

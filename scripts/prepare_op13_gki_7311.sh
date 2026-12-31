@@ -38,6 +38,12 @@ PATCHES=(
     ack-7311-op13-hans.patch
     ack-7311-op13-sched.patch
     ack-7311-op13-midas.patch
+    ack-7311-op13-fixes-r6.patch
+    ack-7311-op13-runtime-const.patch
+    ack-7311-op13-mm-perf.patch
+    ack-7311-op13-oryon-tune.patch
+    ack-7311-op13-mthp-64k.patch
+    ack-7311-op13-ramoops-dt.patch
 )
 if [[ ${WITH_KSU:-1} == 1 ]]; then
     PATCHES+=(ack-7311-op13-ksu.patch)

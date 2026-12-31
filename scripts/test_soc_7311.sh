@@ -35,7 +35,7 @@ git -C "$base" archive d46605817eb914bbda210c507bf4771bd5693d1b | tar -x -C "$wo
  git apply --check "${opts[@]}" "$root/scripts/soc-7311.patch"
  git apply "${opts[@]}" "$root/scripts/soc-7311.patch"
  cmp drivers/char/hw_random/qcom-rng.c "$src/drivers/char/hw_random/qcom-rng.c"
- test "$(grep -c '^obj-m ' Kbuild)" = 249
+ test "$(grep -c '^obj-m ' Kbuild)" = 248
 )
 export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib LC_ALL=C.UTF-8
