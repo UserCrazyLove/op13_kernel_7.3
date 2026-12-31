@@ -14,6 +14,7 @@ B=$ROOT/out/boot-release
 T=$B/stage
 ST=$ROOT/device/op13/stock
 JOBS=${JOBS:-12}
+WITH_SUSFS=${WITH_SUSFS:-1}
 . "$ROOT/scripts/build_mode_7311.sh"
 
 export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -53,6 +54,25 @@ for patch in memcomp-select autofdo ptshare hans sched midas; do
         exit 1
     }
 done
+if [[ $WITH_SUSFS == 1 ]]; then
+    git -C "$C" apply --reverse --check "$ROOT/scripts/ack-7311-op13-susfs.patch" || {
+        echo "build_release_7311: check the prepared GKI tree (susfs)" >&2
+        exit 1
+    }
+    test -f "$C/fs/susfs.c" || {
+        echo "build_release_7311: missing $C/fs/susfs.c" >&2
+        exit 1
+    }
+    ksu_kernel=$(realpath -e "$C/drivers/kernelsu") || {
+        echo "build_release_7311: missing $C/drivers/kernelsu" >&2
+        exit 1
+    }
+    ksu_dir=$(dirname "$ksu_kernel")
+    git -C "$ksu_dir" apply --reverse --check "$ROOT/scripts/ksu-7311-op13-susfs.patch" || {
+        echo "build_release_7311: check KernelSU SUSFS tree ($ksu_dir)" >&2
+        exit 1
+    }
+fi
 
 check_release_config() {
     op13_require_mode "$O/.config"
@@ -309,12 +329,14 @@ print(f"boot load order OK: msm_hw_fence({pos['msm_hw_fence.ko']}) < synx-driver
 PY
 python3 -I "$ROOT/scripts/k618_stage_crc.py" --strict "$O/Module.symvers" "$T/rd/lib/modules" | tee "$B/crc.txt"
 
-# 4. Pack initramfs + relink Image with KernelSU + NoMount + EMBED_CMDLINE
+# 4. Pack initramfs + relink Image with KernelSU + NoMount + SUSFS + EMBED_CMDLINE
 (cd "$T/rd" && find . -print0 | LC_ALL=C sort -z | cpio --null -H newc -o --owner=0:0 2>/dev/null) > "$B/initramfs-release.cpio"
 cp "$O/Module.symvers" "$B/Module.symvers.before"
 
 export KBUILD_KCONFIG="$B/Kconfig.release"
 { printf '%s\n' "$(<"$O/Kconfig.pjz110")"; printf '\nsource "drivers/kernelsu/Kconfig"\n'; printf '\nsource "fs/nomount/Kconfig"\n'; } > "$KBUILD_KCONFIG"
+# Restoring KBUILD_KCONFIG to Kconfig.pjz110 causes olddefconfig to strip all
+# CONFIG_KSU*, CONFIG_KSU_SUSFS*, and CONFIG_NOMOUNT* symbols from $O/.config.
 restore_cfg() {
     export KBUILD_KCONFIG="$O/Kconfig.pjz110"
     "$C/scripts/config" --file "$O/.config" --set-str INITRAMFS_SOURCE "" --set-str CMDLINE "$GKI_CMDLINE"
@@ -322,13 +344,47 @@ restore_cfg() {
 }
 trap restore_cfg EXIT
 
+SUSFS_OPTS=(
+    KSU_SUSFS
+    KSU_SUSFS_SUS_PATH
+    KSU_SUSFS_SUS_MOUNT
+    KSU_SUSFS_SUS_KSTAT
+    KSU_SUSFS_SPOOF_UNAME
+    KSU_SUSFS_ENABLE_LOG
+    KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+    KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
+    KSU_SUSFS_OPEN_REDIRECT
+    KSU_SUSFS_SUS_MAP
+    KSU_SUSFS_PRIORITY_UID_FILTER
+)
+susfs_cfg_args=(-d KSU_SUSFS)
+if [[ $WITH_SUSFS == 1 ]]; then
+    susfs_cfg_args=()
+    for opt in "${SUSFS_OPTS[@]}"; do
+        susfs_cfg_args+=(-e "$opt")
+    done
+fi
+
 "$C/scripts/config" --file "$O/.config" \
     --set-str INITRAMFS_SOURCE "$B/initramfs-release.cpio" \
     -d INITRAMFS_FORCE \
     -e RD_ZSTD -e INITRAMFS_COMPRESSION_ZSTD \
+    -e KSU "${susfs_cfg_args[@]}" \
     --set-str CMDLINE "$GKI_CMDLINE $PROD_CMDLINE"
 "${KMAKE[@]}" olddefconfig > /dev/null
 check_release_config
+grep -qx 'CONFIG_KSU=y' "$O/.config" || {
+    echo "build_release_7311: need CONFIG_KSU=y" >&2
+    exit 1
+}
+if [[ $WITH_SUSFS == 1 ]]; then
+    for opt in "${SUSFS_OPTS[@]}"; do
+        grep -qx "CONFIG_$opt=y" "$O/.config" || {
+            echo "build_release_7311: need CONFIG_$opt=y" >&2
+            exit 1
+        }
+    done
+fi
 op13_require_stage "$AUDCAM_WORK/logs"
 cp "$O/.config" "$B/config-release"
 sha256sum -c "$O/autofdo.sha256"

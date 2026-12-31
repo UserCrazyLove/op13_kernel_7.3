@@ -13,6 +13,11 @@ if [[ ${OP13_NOMOUNT:-0} == 1 && ${OP13_KSU:-0} != 1 ]]; then
     echo "Use OP13_KSU=1 with OP13_NOMOUNT=1" >&2
     exit 2
 fi
+OP13_SUSFS=${OP13_SUSFS:-0}
+if [[ $OP13_SUSFS == 1 && ${OP13_KSU:-0} != 1 ]]; then
+    echo "Use OP13_KSU=1 with OP13_SUSFS=1" >&2
+    exit 2
+fi
 exec 8>"$O/.buildlock"
 flock -n 8 || { echo "GKI build in progress" >&2; exit 1; }
 . "$ROOT/scripts/build_mode_7311.sh"
@@ -49,11 +54,20 @@ ls -lh "$B/initramfs-$NAME.cpio"
 
 GKI_CMDLINE=$(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$C/arch/arm64/configs/gki_defconfig")
 if [[ ${OP13_KSU:-0} == 1 ]]; then
-    ksu=$ROOT/src/KernelSU-LKM
     pin=$(awk '$1 == "src/KernelSU-LKM" {print $3}' configs/sources.lock)
-    test -n "$pin" && test -f "$ksu/kernel/Kbuild" || exit 1
-    test "$(git -C "$ksu" rev-parse HEAD)" = "$pin"
-    test -z "$(git -C "$ksu" status --porcelain -- kernel uapi)"
+    if [[ $OP13_SUSFS == 1 ]]; then
+        ksu=$ROOT/src/KernelSU-LKM-susfs
+        test -n "$pin" && test -f "$ksu/kernel/Kbuild" || exit 1
+        test "$(git -C "$ksu" rev-parse HEAD)" = "$pin"
+        git -C "$ksu" apply --reverse --check "$ROOT/scripts/ksu-7311-op13-susfs.patch"
+        git -C "$C" apply --reverse --check "$ROOT/scripts/ack-7311-op13-susfs.patch"
+        test -f "$C/fs/susfs.c"
+    else
+        ksu=$ROOT/src/KernelSU-LKM
+        test -n "$pin" && test -f "$ksu/kernel/Kbuild" || exit 1
+        test "$(git -C "$ksu" rev-parse HEAD)" = "$pin"
+        test -z "$(git -C "$ksu" status --porcelain -- kernel uapi)"
+    fi
     test "$(realpath "$C/drivers/kernelsu")" = "$ksu/kernel"
     test -s "$O/usr/include/linux/unistd.h"
     test "$(git -C "$ksu" rev-parse --is-shallow-repository)" = false
@@ -94,6 +108,9 @@ if [[ ${OP13_KSU:-0} == 1 ]]; then
     if [[ ${OP13_NOMOUNT:-0} == 1 ]]; then
         grep -qx 'CONFIG_NOMOUNT=y' "$O/.config"
     fi
+    if [[ $OP13_SUSFS == 1 ]]; then
+        grep -qx 'CONFIG_KSU_SUSFS=y' "$O/.config"
+    fi
     cp "$O/.config" "$B/config-$NAME"
     "${GKI_MAKE[@]}" -j10 security/selinux/ > "$B/selinux-$NAME.log" 2>&1
 fi
@@ -107,6 +124,10 @@ if [[ ${OP13_KSU:-0} == 1 ]]; then
     test -s "$O/drivers/kernelsu/preinit/runner.elf"
     if [[ ${OP13_NOMOUNT:-0} == 1 ]]; then
         grep -Fx 'kernel/fs/nomount/nomount.ko' "$O/modules.builtin"
+    fi
+    if [[ $OP13_SUSFS == 1 ]]; then
+        grep -Eq ' [tT] susfs_init$' "$O/System.map"
+        grep -F -- '-- SUSFS_VERSION:' "$B/relink-$NAME.log"
     fi
 fi
 
