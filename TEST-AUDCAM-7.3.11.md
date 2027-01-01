@@ -29,8 +29,8 @@
 
 ## 验证与复测记录
 
-- **源码基线与补丁**：独立仓库 `port/audcam` 基线提交 `9765eb5c8c3059e4e2dcd9ea77665314597ae92e`（树哈希 `129795a8ccb4`），适配提交 `1034b5deefa70f1c9360c5cbefd6308797b42d78`（对应 `scripts/audcam-7311.patch` 与 `port/audcam-test3b.bundle`），零 `build-exp3` 残留路径。
-- **空目录干净重编与签名校验**（`out/audcam-7311.5phiM9`）：
+- **源码基线与补丁**：音频与相机树基线提交 `9765eb5c8c3059e4e2dcd9ea77665314597ae92e`（树哈希 `129795a8ccb4`），适配提交 `1034b5deefa70f1c9360c5cbefd6308797b42d78`（对应 `scripts/audcam-7311.patch`，可通过 `scripts/stage_ports_7311.sh` 准备），零个人本地绝对路径残留。
+- **空目录干净重编与签名校验**（`out/audcam-7311.*`）：
   - **64/64** 模块全部 `OK`，`depmod` 零告警。
   - **405 个 ARM64 外置模块**通过 GKI 签名证书验签、**23,316 项**版本化导入 CRC 核对、**537 模块**无环依赖图校验。
   - 64 份构建日志共 557 条告警（主要分布：543 条 `[-Wmissing-prototypes]`、9 条 `missing MODULE_DESCRIPTION`、2 条 `[-Wunused-variable]`、1 条 `[-Wunused-label]`、1 条 `[-Wmacro-redefined]`、1 条 `[-Wsometimes-uninitialized]`），无语义/指针/生命周期告警。
@@ -49,12 +49,15 @@
 ## 本地复现
 
 ```bash
-cd /home/bushi/kernel/build-7.3.11/kernel
+cd <repo-root>
 set -o pipefail
-bash scripts/test_audcam_7311.sh out/soc-7311.AtDqnv out/vendor-7311.ZBNWSB | tee ../logs/next-audcam-t3b.log
-audcam_stage=$(awk '/^Verified audcam stage: / {print $4}' ../logs/next-audcam-t3b.log)
+mkdir -p out/logs
+bash scripts/stage_ports_7311.sh
+# soc_work 与 vendor_work 分别为前序 test_soc_7311.sh 与 test_vendor_7311.sh 生成的工作目录
+bash scripts/test_audcam_7311.sh "$soc_work" "$vendor_work" | tee out/logs/next-audcam-t3b.log
+audcam_stage=$(awk '/^Verified audcam stage: / {print $4}' out/logs/next-audcam-t3b.log)
 audcam_work="${audcam_stage%/stage}"
-bash scripts/virt_audcam_7311.sh "$audcam_work" all > ../logs/next-audcam-all.log 2>&1 || true
-bash scripts/virt_audcam_7311.sh "$audcam_work" virt > ../logs/next-audcam-virt.log 2>&1
-python3 -I scripts/report_audcam_7311.py "$audcam_work" ../logs/next-audcam-all.log ../logs/next-audcam-virt.log
+bash scripts/virt_audcam_7311.sh "$audcam_work" all > out/logs/next-audcam-all.log 2>&1 || true
+bash scripts/virt_audcam_7311.sh "$audcam_work" virt > out/logs/next-audcam-virt.log 2>&1
+python3 -I scripts/report_audcam_7311.py "$audcam_work" out/logs/next-audcam-all.log out/logs/next-audcam-virt.log
 ```

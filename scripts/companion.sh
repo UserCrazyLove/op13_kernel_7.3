@@ -10,7 +10,7 @@ if [[ ${OP13_POWER_TARGET:-exp3} == ksu2 ]]; then
     REF=$ROOT/scripts
     companion_out=$ROOT/out/power-7311
     charger=$ROOT/out/boot-test4b/stage/rd-ksu2/lib/modules/oplus_chg_v2.ko
-    export KBUILD_KCONFIG="$O/Kconfig.pjz110" RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib
+    export KBUILD_KCONFIG="$O/Kconfig.pjz110"
     export KBUILD_BUILD_TIMESTAMP="$(git -C "$ROOT/src/common" show -s --format=%cD stable-tip)"
     KMAKE=(make -C "$C" O="$O" ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION= KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__)
     release=$(<"$O/include/config/kernel.release")
@@ -23,7 +23,7 @@ elif [[ ${OP13_POWER_TARGET:-exp3} == release ]]; then
     REF=$ROOT/scripts
     companion_out=$ROOT/out/power-7311-release
     charger=$ROOT/out/boot-release/stage/rd/lib/modules/oplus_chg_v2.ko
-    export KBUILD_KCONFIG="$O/Kconfig.pjz110" RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib
+    export KBUILD_KCONFIG="$O/Kconfig.pjz110"
     export KBUILD_BUILD_TIMESTAMP="$(git -C "$ROOT/src/common" show -s --format=%cD stable-tip)"
     KMAKE=(make -C "$C" O="$O" ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION= KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__)
     release=$(<"$O/include/config/kernel.release")
@@ -37,6 +37,7 @@ else
     charger=$ROOT/out/boot/stage/rd/lib/modules/oplus_chg_v2.ko
 fi
 if [[ ${OP13_POWER_TARGET:-exp3} != exp3 ]]; then
+    . "$ROOT/scripts/env_7311.sh"
     . "$ROOT/scripts/build_mode_7311.sh"
     op13_require_kernel
     if [[ $OP13_POWER_TARGET == release ]]; then

@@ -3,6 +3,7 @@
 import csv
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import sys
 
@@ -47,7 +48,8 @@ req_hw_exports = {
     'synx_hwfence_recover', 'synx_hwfence_enable_resources',
 }
 check(req_hw_exports <= hw_syms, f'msm_hw_fence missing exports: {req_hw_exports - hw_syms}')
-hw_nm = subprocess.check_output(['/usr/lib/llvm-22/bin/llvm-nm', stage / 'msm_hw_fence.ko'], text=True).splitlines()
+llvm_nm = shutil.which('llvm-nm') or '/usr/lib/llvm-22/bin/llvm-nm'
+hw_nm = subprocess.check_output([llvm_nm, stage / 'msm_hw_fence.ko'], text=True).splitlines()
 check(any(line.endswith(' D hw_fence_driver_enable') for line in hw_nm),
       'msm_hw_fence hw_fence_driver_enable must default to true (.data D, not .bss B)')
 check('msm_hw_fence' in set(rows['synx-driver.ko']['dependencies'].split(',')),

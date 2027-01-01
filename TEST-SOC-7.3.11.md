@@ -30,18 +30,22 @@
 
 ## 本地复现
 
-先按 TEST-7.3.11.md 准备同一内核和 GKI 模块。测试脚本默认读取项目同级的 port/soc 仓库。也可从本地 soc-7311.bundle 克隆到新目录并设置 SOC_BASE。基线提交固定为 d46605817eb914bbda210c507bf4771bd5693d1b，脚本在新目录中应用补丁。测试需要 Ubuntu 的 kmod、OpenSSL 和对应 ARM64 编译环境。
+先按 [TEST-7.3.11.md](TEST-7.3.11.md) 准备同一内核和 GKI 模块，再运行 `scripts/fetch.sh` 与 `scripts/stage_ports_7311.sh` 从公开锁定上游仓库准备 `out/ports-7311/soc` 驱动树（亦可通过 `OP13_PORT_DIR` 或 `SOC_BASE` 指向自定义目录）。脚本会在隔离工作目录中应用 `scripts/soc-7311.patch`。测试需要 Linux 的 `kmod`（`depmod`）、`openssl` 以及 `scripts/env_7311.sh` 对应的 ARM64 编译环境。
 
 ```bash
-cd /home/bushi/kernel/build-7.3.11/kernel
+cd <repo-root>
 set -o pipefail
-bash scripts/test_soc_7311.sh out/modules-7311.BciCcN | tee ../logs/next-soc.log
-export SOC_STAGE=$(awk '/^Verified stage: / {print $3}' ../logs/next-soc.log)
+mkdir -p out/logs
+bash scripts/fetch.sh
+bash scripts/stage_ports_7311.sh
+# gki_stage 来自 TEST-7.3.11.md 中 test_gki_7311.sh 输出的 "Installed modules:" 路径
+bash scripts/test_soc_7311.sh "$gki_stage" | tee out/logs/next-soc.log
+export SOC_STAGE=$(awk '/^Verified stage: / {print $3}' out/logs/next-soc.log)
 test -d "$SOC_STAGE" || exit 1
-SOC_MODULES=virt bash ../virt.sh
+BUSYBOX_ARM64=/path/to/static-arm64-busybox SOC_MODULES=virt bash scripts/qemu_gki_7311.sh
 # 全量测试预期会因 boot_stats 缺少设备而返回非零
-SOC_MODULES=all bash ../virt.sh > ../logs/next-all.log 2>&1
-python3 -I scripts/report_soc_7311.py ../probe/objects.tsv "${SOC_STAGE%/stage}" ../logs/next-all.log
+BUSYBOX_ARM64=/path/to/static-arm64-busybox SOC_MODULES=all bash scripts/qemu_gki_7311.sh > out/logs/next-all.log 2>&1 || true
+python3 -I scripts/report_soc_7311.py probe/objects.tsv "${SOC_STAGE%/stage}" out/logs/next-all.log
 ```
 
-本机最终输出为 kernel/out/soc-7311.rGnucv，stage 下为签名模块，soc 下为独立构建目录。Windows 副本中的 soc-modules.tar.gz 只包含外置模块，配套 Image 和 GKI 模块保留在原 GKI-ONLY 目录。未导出私钥。
+每次运行在仓库 `out/soc-7311.*` 下生成独立工作目录，其中 `stage/` 为签名模块，`soc/` 为独立构建目录。交付产物不导出签名私钥。

@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 K=$PWD
+. "$K/scripts/env_7311.sh"
 case ${VARIANT:-test1} in
     test1) suffix= ; C=$K/src/common ;;
     test2) suffix=-test2 ; C=$K/src/common ;;
@@ -13,7 +14,11 @@ case ${VARIANT:-test1} in
 esac
 O=$K/out/gki-7311$suffix
 if [[ $suffix ]]; then export KBUILD_KCONFIG="$O/Kconfig.pjz110"; fi
-T=$(realpath "${MEDIA_SRC:-$K/../port/media}")
+T=${MEDIA_SRC:-${OP13_PORT_DIR:-$K/out/ports-7311}/media}
+if [[ -z ${MEDIA_SRC:-} && ! -d $T && -d $K/../port/media ]]; then
+    T=$K/../port/media
+fi
+T=$(realpath "$T")
 V=$T/vendor/qcom/opensource
 S=$(realpath "${SOC_WORK:?select verified SoC work}/soc")
 L=${MEDIA_LOG:-$T/logs}
@@ -26,8 +31,6 @@ if [[ ${VARIANT:-} == release || ${VARIANT:-} == test4 || ${VARIANT:-} == test4b
 fi
 : > "$L/dirs"
 test -s "$S/Module.symvers"
-export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib LC_ALL=C.UTF-8
 unset KBUILD_MODPOST_WARN KBUILD_MODPOST_NOFINAL KBUILD_EXTRA_SYMBOLS
 inc="-nostdinc -I$T -I$V -I$S/include -I$S/include/uapi"
 for i in synx-kernel/{msm/synx,include,include/uapi,include/uapi/synx/media} \
@@ -85,7 +88,7 @@ for n in "${order[@]}"; do
     esac
     echo "${d#"$T/"}" >> "$L/dirs"
     rc=0
-    make -k -j"${JOBS:-9}" -C "$C" O="$O" M="$d" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+    make -k -j"$JOBS" -C "$C" O="$O" M="$d" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
         LOCALVERSION= KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__ KERNEL_SRC="$C" KERNEL_ROOT="$C" \
         CONFIG_ARCH_SUN=y KBUILD_EXTRA_SYMBOLS="$sym" NOSTDINC_FLAGS="$extra" KCFLAGS="$flags" \
         "${opts[@]}" modules >"$L/$n.log" 2>&1 || rc=$?

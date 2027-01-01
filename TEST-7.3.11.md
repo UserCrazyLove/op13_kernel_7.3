@@ -17,9 +17,10 @@
 
 ## 本地复现
 
-在独立干净的 Linux 检出目录，预先安装以上工具链及 Rust 的 rust-src 和 rustfmt。使用 git 2.53 的 merge-tree。已准备好的源码可跳过第一条命令。
+在独立干净的 Linux 仓库检出目录中，预先安装以上工具链及 Rust 的 `rust-src` 和 `rustfmt`（支持通过 `scripts/env_7311.sh` 的 `LLVM_DIR`、`LIBCLANG_PATH`、`RUSTUP_TOOLCHAIN`、`JOBS` 覆盖默认值），使用支持 `merge-tree` 的 `git`。已准备好的源码可跳过第一条命令。
 
 ```bash
+cd <repo-root>
 bash scripts/prepare_gki_7311.sh
 JOBS=10 bash scripts/test_gki_7311.sh | tee build-7311.log
 stage=$(awk '/^Installed modules: / { print $3 }' build-7311.log)
@@ -29,4 +30,4 @@ BBR_KO="$stage/lib/modules/7.3.11-bushi.love-test1/kernel/net/ipv4/tcp_bbr.ko" \
 bash scripts/qemu_gki_7311.sh
 ```
 
-重编译会生成本地模块签名密钥，镜像哈希可能变化。本机可在 ~/kernel/build-7.3.11 下运行 bash virt.sh 重测交付镜像，启动日志在 kernel/out/virt-7311/serial.log。
+重编译会生成本地模块签名密钥，镜像哈希可能变化。QEMU 串口日志默认输出至 `out/virt-7311/serial.log`。

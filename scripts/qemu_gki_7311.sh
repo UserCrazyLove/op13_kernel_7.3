@@ -2,6 +2,7 @@
 # Test the actual Image in a QEMU virt guest, never touch a phone or disk.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. "$PWD/scripts/env_7311.sh"
 case ${VARIANT:-test1} in
     test1) suffix= ; ksrc=src/common ;;
     test2) suffix=-test2 ; ksrc=src/common ;;
@@ -17,9 +18,9 @@ qemu=${QEMU_ARM64:-qemu-system-aarch64}
 mod=${BBR_KO:-$out/net/ipv4/tcp_bbr.ko}
 test -s "$mod"
 compile_guest() {
-    clang-22 --target=aarch64-linux-gnu -fuse-ld=lld-22 -Os -static -fno-stack-protector \
+    clang --target=aarch64-linux-gnu -fuse-ld=lld -Os -static -fno-stack-protector \
         -nostdlib -nostdinc -Isrc/common/tools/include/nolibc -I"$out/usr/include" \
-        -isystem "$(clang-22 -print-resource-dir)/include" "$1" -o "$2"
+        -isystem "$(clang -print-resource-dir)/include" "$1" -o "$2"
 }
 compile_guest tools/gki7311_binder.c "$out/binder-test"
 extra=
@@ -28,7 +29,7 @@ if [[ -n ${MEDIA_SRC:-} ]]; then
     testdir=$(mktemp -d "$work/selftest.XXXXXX")
     cp tools/media7311/{Kbuild,pjz110_selftest.c} "$testdir/"
     if [[ $suffix ]]; then export KBUILD_KCONFIG="$out/Kconfig.pjz110"; fi
-    PATH=/usr/lib/llvm-22/bin:$PATH RUSTUP_TOOLCHAIN=1.98.1 make -C "$PWD/$ksrc" \
+    make -C "$PWD/$ksrc" \
         O="$out" M="$testdir" ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION= \
         KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__ \
         KGSL_TEST_INCLUDE="$MEDIA_SRC/vendor/qcom/opensource/graphics-kernel" modules

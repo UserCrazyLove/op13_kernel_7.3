@@ -13,21 +13,22 @@ O=$ROOT/out/gki-7311-release
 B=$ROOT/out/boot-release
 T=$B/stage
 ST=$ROOT/device/op13/stock
-JOBS=${JOBS:-12}
 WITH_SUSFS=${WITH_SUSFS:-1}
+WITH_DROIDSPACES=${WITH_DROIDSPACES:-1}
+DROIDSPACES_OPTS=(SYSVIPC POSIX_MQUEUE PID_NS IPC_NS DEVTMPFS USER_NS MACVLAN NETFILTER_XT_MATCH_RECENT)
 . "$ROOT/scripts/build_mode_7311.sh"
 
-export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export LC_ALL=C.UTF-8 RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib
+. "$ROOT/scripts/env_7311.sh"
+test -d "$C" || {
+    echo "build_release_7311: missing $C. Run scripts/prepare_gki_7311.sh and scripts/prepare_op13_gki_7311.sh first." >&2
+    exit 1
+}
+mkdir -p "$O"
+
 export KBUILD_KCONFIG="$O/Kconfig.pjz110"
 export KBUILD_BUILD_HOST=build-host KBUILD_BUILD_USER=build-user KBUILD_BUILD_VERSION=1
 export KBUILD_BUILD_TIMESTAMP="$(git -C "$ROOT/src/common" show -s --format=%cD stable-tip)"
 KMAKE=(make -C "$C" O="$O" ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION= KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__)
-
-test -d "$C" && test -f "$O/.config" || {
-    echo "build_release_7311: prepare $C and $O first" >&2
-    exit 1
-}
 
 # The module builders and verifiers all use the same fixed release paths.
 # Never switch LTO modes in a populated output directory.
@@ -37,8 +38,7 @@ if [[ -e $O/include/config/auto.conf || -e $O/Module.symvers || -e $O/vmlinux.o 
     op13_require_mode "$O/include/config/auto.conf"
 fi
 
-# Check the source pins before the expensive GKI build. SCHED_SRC may
-# reference a read-only source cache from EXP4.
+# Check the pinned scheduler sources before building the GKI.
 SCHED_SRC=$(realpath "${SCHED_SRC:-$ROOT/src}")
 export SCHED_SRC
 for repo in mods8750 msm8750 hmbird; do
@@ -112,7 +112,18 @@ check_release_config() {
         echo 'build_release_7311: need CONFIG_MEMCOMP_DEFAULT_COMPRESSOR="lz4"' >&2
         exit 1
     }
-    for off in TRANSPARENT_HUGEPAGE_SHMEM_HUGE_NEVER \
+    for opt in "${DROIDSPACES_OPTS[@]}"; do
+        if [[ $WITH_DROIDSPACES == 1 ]]; then
+            grep -qx "CONFIG_$opt=y" "$O/.config" || {
+                echo "build_release_7311: need CONFIG_$opt=y" >&2
+                exit 1
+            }
+        elif grep -Eq "^CONFIG_$opt=[ym]$" "$O/.config"; then
+            echo "build_release_7311: CONFIG_$opt must be disabled" >&2
+            exit 1
+        fi
+    done
+    for off in DEVTMPFS_MOUNT TRANSPARENT_HUGEPAGE_SHMEM_HUGE_NEVER \
                HUGETLB_PAGE ZRAM ZSWAP ARM64_SVE ARM64_SME ARM_SPE_PMU \
                PREEMPT RCU_LAZY_DEFAULT_OFF SCHED_SMT SCHED_PROXY_EXEC \
                IOSCHED_BFQ BLK_DEBUG_FS BLK_WBT BLK_CGROUP_IOCOST F2FS_IOSTAT \
@@ -123,6 +134,33 @@ check_release_config() {
         fi
     done
 }
+
+# Seed a fresh release tree with the test4b GKI baseline before applying release overrides.
+if [[ ! -f $O/.config || ! -f $KBUILD_KCONFIG ]]; then
+    {
+        cat "$C/Kconfig"
+        printf '\n'
+        cat "$ROOT/configs/Kconfig.7311-media"
+    } > "$KBUILD_KCONFIG"
+fi
+if [[ ! -f $O/.config ]]; then
+    "${KMAKE[@]}" gki_defconfig
+    GKI_MODS="MTD MTD_BLKDEVS MTD_BLOCK MTD_OOPS MTD_BLOCK2MTD MTD_OF_PARTS USB_EHSET_TEST_FIXTURE IR_SPI IIO_BUFFER_CB TLS PTP_1588_CLOCK_KVM DRM_LONTIUM_LT9611UXC COMMON_CLK_SCMI"
+    NF_SW="IP_NF_TARGET_TTL IP6_NF_TARGET_HL NETFILTER_XT_MATCH_ADDRTYPE IP6_NF_NAT IP6_NF_TARGET_MASQUERADE IP_SET IP_SET_HASH_IP IP_SET_HASH_NET IP_SET_HASH_IPPORT IP_SET_HASH_NETPORT IP_SET_LIST_SET NETFILTER_XT_SET"
+    cfg_args=()
+    for opt in $GKI_MODS; do cfg_args+=(-m "$opt"); done
+    for opt in $NF_SW; do cfg_args+=(-e "$opt"); done
+    "$C/scripts/config" --file "$O/.config" \
+        "${cfg_args[@]}" \
+        -d STATIC_USERMODEHELPER \
+        -e DEBUG_INFO_BTF -e MODULE_ALLOW_BTF_MISMATCH -e MEMCG_V1 \
+        -e RUST -e GENDWARFKSYMS -d MODULE_SIG_SHA1 -e MODULE_SIG_SHA256 \
+        --set-val LOG_BUF_SHIFT 18 \
+        -m CORESIGHT -e PID_IN_CONTEXTIDR -e CMDLINE_EXTEND \
+        -e TMPFS_XATTR -e TMPFS_POSIX_ACL -e RD_ZSTD -e PSTORE_RAM \
+        -d CFI -d KASAN -d KFENCE -d SHADOW_CALL_STACK -d HARDENED_USERCOPY \
+        -d UBSAN -d FORTIFY_SOURCE -d PANIC_ON_OOPS
+fi
 
 # 1. Build 7.3.11-bushi.love GKI Image + signed modules
 GKI_STAGE=$ROOT/out/modules-7311-release
@@ -135,8 +173,17 @@ if [[ $OP13_FULL_LTO == 1 ]]; then
     seed_config=$(<"$O/.config")
     trap 'printf "%s\n" "$seed_config" > "$O/.config"' EXIT
 fi
+droidspaces_cfg_args=(-d DEVTMPFS_MOUNT)
+for opt in "${DROIDSPACES_OPTS[@]}"; do
+    if [[ $WITH_DROIDSPACES == 1 ]]; then
+        droidspaces_cfg_args+=(-e "$opt")
+    else
+        droidspaces_cfg_args+=(-d "$opt")
+    fi
+done
 "$C/scripts/config" --file "$O/.config" \
     "${OP13_LTO_CONFIG[@]}" \
+    "${droidspaces_cfg_args[@]}" \
     --set-str LOCALVERSION "-bushi.love" \
     -d LOCALVERSION_AUTO \
     -d ZRAM -d ZSWAP \
@@ -277,7 +324,7 @@ cp "$K"/*.ko "$T/rd/lib/modules/"
 sed -e 's|kernel/|/lib/modules/|g' "$M/modules.dep" > "$T/rd/lib/modules/modules.dep"
 cp "$M/modules.alias" "$M/modules.softdep" "$M/modules.builtin" "$M/modules.builtin.modinfo" "$T/rd/lib/modules/"
 
-# Match EXP4: defer vendor scheduler initialization to the dependency-sorted
+# Defer vendor scheduler initialization to the dependency-sorted
 # batch, ahead of HMBird and HANS, outside parallel first-stage init.
 cat > "$B/late-extras.list" <<'EOF'
 sched-walt

@@ -2,7 +2,7 @@
 
 ## Summary
 
-`7.3.11-bushi.love-test4` is the first real-device ColorOS 17 bring-up package built on **Android 18 ACK Linux 7.3.11** (base commit `4c3141cfd9306837433413b7dcbcb2a95bbf8419`, isolated branch `test4-op13` with 21 ColorOS 17 boot/bring-up patches exported in `scripts/ack-7311-op13-boot.patch`).
+`7.3.11-bushi.love-test4` is the first real-device ColorOS 17 bring-up package built on **Android 18 ACK Linux 7.3.11** (base commit `4c3141cfd9306837433413b7dcbcb2a95bbf8419`, isolated branch `test4-op13` with 21 ColorOS 17 boot/bring-up patches exported in `scripts/ack-7311-op13-boot.patch`). This document preserves the historical `test4` bring-up verification record; for the latest verified release and reproducible from-scratch build instructions, see [README.md](README.md).
 
 No phone partitions are required from the user: all 529 modules (`/lib/modules/*`), load lists, and the freestanding ARM64 helper `/k618_umh` are embedded in `Image` via a ZSTD-compressed `initramfs_last` layer that unpacks **after** the bootloader's stock `vendor_boot` and `init_boot` ramdisks.
 
@@ -14,7 +14,7 @@ No phone partitions are required from the user: all 529 modules (`/lib/modules/*
   - `vmlinux.symvers`: bit-for-bit identical before and after relink
   - Key configs: `CONFIG_ARM64_4K_PAGES=y`, `CONFIG_RUST=y`, `CONFIG_ANDROID_BINDER_IPC_RUST=y`, `CONFIG_ASHMEM_RUST=y`, `CONFIG_MEMCG_V1=y`, `CONFIG_STATIC_USERMODEHELPER=n`, `CONFIG_CMDLINE_EXTEND=y`, `CONFIG_PSTORE_RAM=y`, `CONFIG_RD_ZSTD=y`, `CONFIG_INITRAMFS_COMPRESSION_ZSTD=y`, `CONFIG_TMPFS_XATTR=y`, `CONFIG_TMPFS_POSIX_ACL=y`, `CONFIG_LOG_BUF_SHIFT=18`, `CONFIG_DRM_CLIENT=y`, `CONFIG_DRM_DISPLAY_HELPER=y`, `CONFIG_HWMON=n`, `CONFIG_CORESIGHT=m`, `CONFIG_PID_IN_CONTEXTIDR=y`
   - GKI modules: 147 signed ARM64 modules (`8,147` matching versioned imports, including `clk-scmi.ko`, `snd-soc-hdmi-codec.ko`, `tls.ko`, `ptp_kvm.ko`, `mtd*.ko`)
-- **External Modules (`out/audcam-7311.jvzgpG` + `tango32.ko` + `k618_load.ko`)**:
+- **External Modules (`out/audcam-7311.*` + `tango32.ko` + `k618_load.ko`)**:
   - 405 external modules rebuilt & signed against `test4` (`249` SoC + `36` Media/GPU/Display/Touch + `56` Vendor/Charging/Wi-Fi 7/IPA + `64` Audio/Camera/RMNET-ext): **23,316 matching versioned imports, 552 modules in acyclic depmod graph**
   - Ported `tango32.ko` (`current->futex.compat_robust_list` for Linux 7.3) and `k618_load.ko` + static ARM64 `/k618_umh` (888 B)
   - Final staged layer (`/lib/modules`): **529 signed modules** (403 external + 126 GKI; safety drops: `governor_msm_adreno_tz`, `governor_gpubw_mon`, `qcom-dload-mode`, `qcom_dynamic_ramoops`, `oplus_bsp_memleak_detect` + `mods-drop.txt`)

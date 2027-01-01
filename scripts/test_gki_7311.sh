@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 root=$PWD
 src=$root/src/common
 variant=${VARIANT:-test1}
+WITH_DROIDSPACES=${WITH_DROIDSPACES:-1}
 case "$variant" in
     test1) out=$root/out/gki-7311 ;;
     test2) out=$root/out/gki-7311-test2 ;;
@@ -14,11 +15,9 @@ case "$variant" in
             out=$root/out/gki-7311-test4b ;;
     *) exit 2 ;;
 esac
-export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export LC_ALL=C.UTF-8 RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib
+. "$root/scripts/env_7311.sh"
 export KBUILD_BUILD_HOST=build-host KBUILD_BUILD_USER=build-user KBUILD_BUILD_VERSION=1
 export KBUILD_BUILD_TIMESTAMP="$(git -C "$root/src/common" show -s --format=%cD stable-tip)"
-jobs=${JOBS:-10}
 mkdir -p "$out"
 exec 8>"$out/.buildlock"
 flock -n 8
@@ -37,9 +36,16 @@ pahole --version
 if [[ $variant == test4 || $variant == test4b ]]; then
     GKI_MODS="MTD MTD_BLKDEVS MTD_BLOCK MTD_OOPS MTD_BLOCK2MTD MTD_OF_PARTS USB_EHSET_TEST_FIXTURE IR_SPI IIO_BUFFER_CB TLS PTP_1588_CLOCK_KVM DRM_LONTIUM_LT9611UXC COMMON_CLK_SCMI"
     NF_SW="IP_NF_TARGET_TTL IP6_NF_TARGET_HL NETFILTER_XT_MATCH_ADDRTYPE IP6_NF_NAT IP6_NF_TARGET_MASQUERADE IP_SET IP_SET_HASH_IP IP_SET_HASH_NET IP_SET_HASH_IPPORT IP_SET_HASH_NETPORT IP_SET_LIST_SET NETFILTER_XT_SET"
+    DROIDSPACES_OPTS="SYSVIPC POSIX_MQUEUE PID_NS IPC_NS DEVTMPFS USER_NS MACVLAN NETFILTER_XT_MATCH_RECENT"
     cfg_args=()
     for c in $GKI_MODS; do cfg_args+=(-m "$c"); done
     for c in $NF_SW; do cfg_args+=(-e "$c"); done
+    cfg_args+=(-d DEVTMPFS_MOUNT)
+    if [[ $WITH_DROIDSPACES == 1 ]]; then
+        for c in $DROIDSPACES_OPTS; do cfg_args+=(-e "$c"); done
+    else
+        for c in $DROIDSPACES_OPTS; do cfg_args+=(-d "$c"); done
+    fi
     "$src/scripts/config" --file "$out/.config" \
         "${cfg_args[@]}" \
         -d STATIC_USERMODEHELPER \
@@ -79,12 +85,22 @@ if [[ $variant == test4 || $variant == test4b ]]; then
     grep -Eq '^CONFIG_SND_SOC_HDMI_CODEC=[ym]$' "$out/.config" || { echo "Missing SND_SOC_HDMI_CODEC" >&2; exit 1; }
     grep -Fx '# CONFIG_STATIC_USERMODEHELPER is not set' "$out/.config" || { echo "STATIC_USERMODEHELPER still on" >&2; exit 1; }
     grep -q '^CONFIG_CMDLINE=".*kvm-arm.mode=protected.*bootconfig' "$out/.config" || { echo "GKI CMDLINE lost" >&2; exit 1; }
+    ! grep -Eq '^CONFIG_DEVTMPFS_MOUNT=[ym]$' "$out/.config" || { echo "DEVTMPFS_MOUNT still on" >&2; exit 1; }
+    if [[ $WITH_DROIDSPACES == 1 ]]; then
+        for key in $DROIDSPACES_OPTS; do
+            grep -Fx "CONFIG_$key=y" "$out/.config" || { echo "Missing Droidspaces $key" >&2; exit 1; }
+        done
+    else
+        for key in $DROIDSPACES_OPTS; do
+            ! grep -Eq "^CONFIG_${key}=[ym]$" "$out/.config" || { echo "Droidspaces $key still on" >&2; exit 1; }
+        done
+    fi
 fi
-"${mk[@]}" -j"$jobs" Image modules
+"${mk[@]}" -j"$JOBS" Image modules
 grep -Fx "7.3.11-bushi.love-$variant" "$out/include/config/kernel.release"
 test -s "$out/arch/arm64/boot/Image"
 test -s "$out/Module.symvers"
 stage=$(mktemp -d "$root/out/modules-7311.XXXXXX")
-"${mk[@]}" -j"$jobs" INSTALL_MOD_PATH="$stage" INSTALL_MOD_STRIP=1 modules_install
+"${mk[@]}" -j"$JOBS" INSTALL_MOD_PATH="$stage" INSTALL_MOD_STRIP=1 modules_install
 echo "Installed modules: $stage"
 date -Is

@@ -15,8 +15,8 @@
 
 - **内核镜像**：`7.3.11-bushi.love-test2` `Image` 共 45,298,176 字节，SHA256 为 `02d63be7f435bd96f219fdcf8fd7210cbd54199847643a8ab49620b0513fba9d`。与 `test1` `.config` 对比仅包含版本后缀与 `CONFIG_PJZ110_EXTERNAL_DRM`、`CONFIG_DRM_CLIENT`、`CONFIG_DRM_DISPLAY_HELPER` 变更。核心启动回归 `virt-core-t2.log` 通过。
 - **源码与补丁基线**：
-  - SoC 适配提交 `b9a38ef2e8d36abec97262e68a7bc7b53d238448`（对应 `scripts/soc-7311.patch` 与 `port/soc-test2.bundle`），249 模块、11,662 项版本化导入全部通过。
-  - 多媒体/显示/板级/触摸适配提交 `14aaf2831be0d7a462188cae73e85e0d3b22b2cf`（对应 `scripts/media-7311.patch` 与 `port/media-panel-test2.bundle`），由干净归档（基线 `2789f84d9b1f` + `636eed8b29e9:touch`）应用补丁从零编译，15 个子目录全部 `rc=0`。
+  - SoC 适配提交 `b9a38ef2e8d36abec97262e68a7bc7b53d238448`（对应 `scripts/soc-7311.patch`），249 模块、11,662 项版本化导入全部通过。
+  - 多媒体/显示/板级/触摸适配提交 `14aaf2831be0d7a462188cae73e85e0d3b22b2cf`（对应 `scripts/media-7311.patch`），由干净归档（基线 `2789f84d9b1f` + `636eed8b29e9:touch`）应用补丁从零编译，15 个子目录全部 `rc=0`。
 - **关键模块静态核对**（`scripts/check_media_7311.py`）：
   - `msm_kgsl.ko`：79 个对象（含 `adreno_gen8.o`、`adreno_gen8_gmu.o`、`adreno_gen8_hwsched.o`、`kgsl_timeline.o`，不含 `kgsl_reclaim.o` 与 `CONFIG_QCOM_KGSL_USE_SHMEM`），536 项导入，引用 `dma_fence_wait_any_timeout`、`dma_fence_wait_timeout`、`synx_signal`。
   - `msm_drm.ko`：151 个显示对象名，包含 22 个一加 SM8750 扩展对象（`oplus_adfr.o`、`oplus_display_bl.o`、`oplus_display_pwm.o`、`oplus_onscreenfingerprint.o`、`oplus_display_notify_tp.o` 等），802 项导入，引用 `drm_dp_dpcd_read`、`drm_client_init`、`is_project`、`touchpanel_event_register_notifier`、`drm_atomic_helper_bridge_create_state`。
@@ -37,19 +37,22 @@
 ## 本地复现
 
 ```bash
-cd /home/bushi/kernel/build-7.3.11/kernel
+cd <repo-root>
 set -o pipefail
-VARIANT=test2 JOBS=10 bash scripts/test_gki_7311.sh | tee ../logs/next-gki-t2.log
-gki=$(awk '/^Installed modules: / {print $3}' ../logs/next-gki-t2.log)
-VARIANT=test2 bash scripts/test_soc_7311.sh "$gki" | tee ../logs/next-soc-t2.log
-soc_stage=$(awk '/^Verified stage: / {print $3}' ../logs/next-soc-t2.log)
-bash scripts/test_media_7311.sh "${soc_stage%/stage}" | tee ../logs/next-media-t2.log
-media_stage=$(awk '/^Verified media stage: / {print $3}' ../logs/next-media-t2.log)
+mkdir -p out/logs
+bash scripts/fetch.sh
+bash scripts/stage_ports_7311.sh
+VARIANT=test2 JOBS=10 bash scripts/test_gki_7311.sh | tee out/logs/next-gki-t2.log
+gki=$(awk '/^Installed modules: / {print $3}' out/logs/next-gki-t2.log)
+VARIANT=test2 bash scripts/test_soc_7311.sh "$gki" | tee out/logs/next-soc-t2.log
+soc_stage=$(awk '/^Verified stage: / {print $3}' out/logs/next-soc-t2.log)
+bash scripts/test_media_7311.sh "${soc_stage%/stage}" | tee out/logs/next-media-t2.log
+media_stage=$(awk '/^Verified media stage: / {print $3}' out/logs/next-media-t2.log)
 media_work="${media_stage%/stage}"
 # 全量装载预期因 boot_stats 与 ipclite_test 缺少虚拟机硬件节点返回非零
-bash scripts/virt_media_7311.sh "$media_work" all > ../logs/next-media-all.log 2>&1 || true
-bash scripts/virt_media_7311.sh "$media_work" virt > ../logs/next-media-virt.log 2>&1
-python3 -I scripts/report_media_7311.py "$media_work" ../logs/next-media-all.log ../logs/next-media-virt.log
+bash scripts/virt_media_7311.sh "$media_work" all > out/logs/next-media-all.log 2>&1 || true
+bash scripts/virt_media_7311.sh "$media_work" virt > out/logs/next-media-virt.log 2>&1
+python3 -I scripts/report_media_7311.py "$media_work" out/logs/next-media-all.log out/logs/next-media-virt.log
 ```
 
-本机最终输出位于 `kernel/out/gki-7311-test2`、`kernel/out/soc-7311.AtDqnv` 与 `kernel/out/media-7311.8KnYAe`。打包产物仅包含公开证书、镜像、签名模块、补丁/bundle 与日志，未导出签名私钥。
+输出目录位于仓库下的 `out/gki-7311-test2`、`out/soc-7311.*` 与 `out/media-7311.*`。交付产物仅包含公开证书、镜像、签名模块、补丁与日志，不导出签名私钥。
