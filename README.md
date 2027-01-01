@@ -4,7 +4,7 @@
 
 一加 13 国行版（PJZ110 / SM8750）的 Android Common Kernel 7.3.11 下游移植，由 [UserCrazyLove](https://github.com/UserCrazyLove) 维护。
 
-[下载 r5-fix3 正式版](https://github.com/UserCrazyLove/op13_kernel_7.3/releases/tag/v7.3.11-bushi.love-r5-fix3) · [历史版本 r5-fix2](https://github.com/UserCrazyLove/op13_kernel_7.3/releases/tag/v7.3.11-bushi.love-r5-fix2) · [历史版本 r4](https://github.com/UserCrazyLove/op13_kernel_7.3/releases/tag/v7.3.11-bushi.love-r4) · [构建说明](#构建入口与脚本索引)
+[下载 r5-fix3 正式版](https://github.com/UserCrazyLove/op13_kernel_7.3/releases/tag/v7.3.11-bushi.love-r5-fix3) · [历史版本 r5-fix2](https://github.com/UserCrazyLove/op13_kernel_7.3/releases/tag/v7.3.11-bushi.love-r5-fix2) · [历史版本 r4](https://github.com/UserCrazyLove/op13_kernel_7.3/releases/tag/v7.3.11-bushi.love-r4) · [从零构建指南](#从零构建指南)
 
 ## r5-fix3 适用范围
 
@@ -99,31 +99,65 @@
 
 ---
 
-## 构建入口与脚本索引
+## 从零构建指南
 
-以下是仓库的全量构建流程，产出与 r5-fix3 上表一致的 4 份交付文件。
+本仓库支持在干净的 Linux 环境下完全从公开锁定源码从零复现，产出与 r5-fix3 上表一致的 4 份交付文件，无需任何本地私有快照或未公开补丁。
 
-按 `configs/sources.lock` 准备全部锁定源码（`mods8750`、`msm8750`、`hmbird` 可通过 `SCHED_SRC` 指向已有缓存目录）。
+### 构建环境要求
 
-1. **准备 7.3.11 GKI 源码**
-   ```bash
-   bash scripts/prepare_gki_7311.sh          # 合并 ACK 7.3 + Linux v7.3.11 -> src/common
-   bash scripts/prepare_op13_gki_7311.sh     # 按序应用全部 OP13 补丁 -> src/common-test4-mc
-   ```
-2. **全量构建与打包**（在准备好 `src/common-test4-mc`、`out/gki-7311-release` 与 `port/{soc,media,vendor,audcam}` 后）
-   ```bash
-   bash scripts/build_release_7311.sh
-   ```
-   完整脚本按以下顺序执行。
-   - 构建并校验 `7.3.11-bushi.love` 内核与 GKI 模块（`verify_gki_7311.py`）。
-   - 分阶段编译、签名并校验 408 个外部驱动，依次运行 `test_soc_7311.sh` → `test_media_7311.sh` → `test_vendor_7311.sh` → `test_audcam_7311.sh`。
-   - 调用 `build_sched_7311.sh` 与 `build_hans_7311.sh` 编译并校验 8 个调度模块与 `oplus_sys_hans.ko`。
-   - 生成加载清单并执行 `check_op13_load_7311.py`、GPU/HW Fence 顺序校验、`k618_stage_crc.py --strict`（537 模块全量 CRC 校验）与最终重链配置核对。
-   - 生成并验证 `boot-fasttest.img`、`boot-full.img`（AVB）、`AnyKernel3-OP13-7.3.11-bushi.love.zip`（`build_ak3_7311.sh` + `test_ak3.sh`）以及唯一综合附加模块 `bushi_addon-v1.0.0-7.3.11-bushi.love.zip`（`build_cvchg.sh` + `build_uvctl.sh` + `build_addon_7311.py` + `check_addon_7311.py`）。
-3. **语法与补丁自检**
-   ```bash
-   bash scripts/check_sources.sh
-   ```
+- **宿主机**：Linux `x86_64`。
+- **编译工具链**：LLVM / Clang 22（`clang`、`lld`、`llvm-*`）与 Rust `1.98.1`（含 `rust-src`、`rustfmt` 及 `bindgen`）。
+- **基础构建与打包工具**：`pahole`、`python3`、`git`（支持 `merge-tree`）、`kmod`（`depmod`）、`openssl`、`cpio`、`lz4`、`zstd`、`make`、`bc`、`bison`、`flex`、`rsync`。
+- **统一环境入口（`scripts/env_7311.sh`）**：构建脚本统一加载 `scripts/env_7311.sh` 配置工具链环境，默认依次自动探测仓库内 `toolchain/clang-r584948c`、系统 `/usr/lib/llvm-22` 或 `PATH` 中的 Clang 22，并将 `RUSTUP_TOOLCHAIN` 默认设为 `1.98.1`。可通过 `LLVM_DIR`、`LIBCLANG_PATH`、`RUSTUP_TOOLCHAIN`、`JOBS` 环境变量按需覆盖。
+
+### 五步可复现构建流程
+
+在仓库根目录依次执行：
+
+```bash
+# 1. 按 configs/sources.lock 拉取全部锁定上游源码到 src/ 与 ref_8550/
+bash scripts/fetch.sh
+
+# 2. 合并 android18-7.3-lts ACK 基线与 Linux v7.3.11 到 src/common
+bash scripts/prepare_gki_7311.sh
+
+# 3. 按序应用 OP13 7.3.11 GKI 补丁系列（默认应用 KernelSU 和 NoMount 补丁）到 src/common-test4-mc
+bash scripts/prepare_op13_gki_7311.sh
+
+# 4. 直接从公开锁定上游仓库组装树外驱动树到 out/ports-7311/{soc,media,vendor,audcam}
+bash scripts/stage_ports_7311.sh
+
+# 5. 自动初始化配置（若尚无 out/gki-7311-release/.config）并执行全量编译、校验与打包
+bash scripts/build_release_7311.sh
+```
+
+`scripts/build_release_7311.sh` 按以下顺序自动完成构建与校验：
+
+- 构建并校验 `7.3.11-bushi.love` 内核与 GKI 模块（`verify_gki_7311.py`）。
+- 分阶段编译、签名并校验 408 个树外驱动，依次运行 `test_soc_7311.sh` → `test_media_7311.sh` → `test_vendor_7311.sh` → `test_audcam_7311.sh`。
+- 调用 `build_sched_7311.sh` 与 `build_hans_7311.sh` 编译并校验 8 个调度模块与 `oplus_sys_hans.ko`。
+- 生成加载清单并执行 `check_op13_load_7311.py`、GPU/HW Fence 顺序校验、`k618_stage_crc.py --strict`（537 模块全量 CRC 校验）与最终重链配置核对。
+- 生成并验证 `boot-fasttest.img`、`boot-full.img`（AVB）、`AnyKernel3-OP13-7.3.11-bushi.love.zip`（`build_ak3_7311.sh` + `test_ak3.sh`）以及综合附加模块 `bushi_addon-v1.0.0-7.3.11-bushi.love.zip`（`build_cvchg.sh` + `build_uvctl.sh` + `build_addon_7311.py` + `check_addon_7311.py`）。
+
+### 常用构建参数与开关
+
+| 环境变量 | 作用说明 |
+| --- | --- |
+| `JOBS` | 并行编译线程数（由 `scripts/env_7311.sh` 读取） |
+| `LLVM_DIR` / `LIBCLANG_PATH` | 指定自定义 LLVM/Clang 22 目录及 `libclang` 库路径 |
+| `RUSTUP_TOOLCHAIN` | 指定 Rust 工具链版本（默认 `1.98.1`） |
+| `WITH_KSU` / `WITH_NOMOUNT` | 控制 `prepare_op13_gki_7311.sh` 是否应用 KernelSU 和 NoMount 补丁（默认均为 `1`，构建完整发布包时请保留默认值） |
+| `BUILD_ADDON` | 控制是否同步构建并校验 `bushi_addon` 附加模块 |
+| `OP13_FULL_LTO` | 控制是否启用 Full LTO（默认关闭；切换 LTO 模式请使用干净输出目录） |
+| `OP13_PORT_DIR` / `*_BASE` | 覆盖 `stage_ports_7311.sh` 默认目录 `out/ports-7311` 或单独指定 `SOC_BASE`、`MEDIA_BASE`、`VENDOR_BASE`、`AUDCAM_BASE`；调度源码缓存可通过 `SCHED_SRC` 指定 |
+
+### 仓库自检与 CI
+
+```bash
+bash scripts/check_sources.sh
+```
+
+该命令对仓库内所有构建脚本进行语法检查，核验补丁序列与 `configs/sources.lock` 锁文件完整性，并执行仓库卫生检查（禁止残留个人本地绝对路径）。同一检查也会在 GitHub Actions CI（`.github/workflows/check.yml`）中自动运行。
 
 ---
 
@@ -140,4 +174,4 @@
 
 其他组件包括 [KernelSU](https://github.com/tiann/KernelSU)、[NoMount](https://github.com/maxsteeel/nomount)、[Hybrid-Mount](https://github.com/Hybrid-Mount/meta-hybrid_mount)、[AnyKernel3](https://github.com/osm0sis/AnyKernel3) 和 [aapplle](https://github.com/aapplle) 的恒压充电（[op13-cvchg](https://github.com/aapplle/op13-cvchg)）与电池解容模块（[op13-battery-unlock](https://github.com/aapplle/op13-battery-unlock)）。更多历史贡献见 [上游致谢](https://github.com/palazik/op13_kernel_6.18/blob/0866296accea2ccad3e0bd71e4a934b30d217932/README.md#credits)。
 
-本项目遵循 [GPL-2.0](LICENSE)。第三方组件遵循各自的许可证，原始版权和补丁署名归相应作者所有。
+本项目遵循 [GPL-2.0](LICENSE)。依据 GPLv2 完整对应源码（Complete Corresponding Source）要求，复现本仓库所分发内核镜像与内核模块所需的全部内核与驱动补丁、内核配置、构建与打包脚本，以及锁定至精确提交的公开上游源码清单（`configs/sources.lock`）均已在本仓库公开提供，可按上文构建流程从零复现。第三方组件遵循各自的许可证，原始版权和补丁署名归相应作者所有。

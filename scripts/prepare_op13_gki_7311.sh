@@ -1,6 +1,9 @@
 #!/bin/bash
-# Prepare src/common-test4-mc from a verified src/common (02acd9f48d89ea3de6ece4e01214f010626d5622)
+# Prepare the OnePlus 13 Linux 7.3.11 GKI kernel tree (default: src/common-test4-mc)
+# from a verified src/common base (tree 02acd9f48d89ea3de6ece4e01214f010626d5622)
 # by applying the OnePlus 13 7.3.11 GKI patch series in order.
+# Usage: scripts/prepare_op13_gki_7311.sh [BASE_DIR] [DEST_DIR]
+# Optional toggles (default 1): WITH_KSU=0|1 WITH_NOMOUNT=0|1
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -8,11 +11,11 @@ BASE=${1:-$ROOT/src/common}
 DEST=${2:-$ROOT/src/common-test4-mc}
 
 test -d "$BASE/.git" || {
-    echo "prepare_op13_gki_7311: run scripts/prepare_gki_7311.sh first ($BASE missing)" >&2
+    echo "prepare_op13_gki_7311: missing base kernel checkout ($BASE); run bash scripts/prepare_gki_7311.sh first" >&2
     exit 1
 }
 test ! -e "$DEST" || {
-    echo "prepare_op13_gki_7311: destination already exists: $DEST" >&2
+    echo "prepare_op13_gki_7311: destination already exists: $DEST (remove it or pass a different DEST_DIR)" >&2
     exit 1
 }
 

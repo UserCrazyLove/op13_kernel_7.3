@@ -14,11 +14,9 @@ case "$variant" in
             out=$root/out/gki-7311-test4b ;;
     *) exit 2 ;;
 esac
-export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export LC_ALL=C.UTF-8 RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib
+. "$root/scripts/env_7311.sh"
 export KBUILD_BUILD_HOST=build-host KBUILD_BUILD_USER=build-user KBUILD_BUILD_VERSION=1
 export KBUILD_BUILD_TIMESTAMP="$(git -C "$root/src/common" show -s --format=%cD stable-tip)"
-jobs=${JOBS:-10}
 mkdir -p "$out"
 exec 8>"$out/.buildlock"
 flock -n 8
@@ -80,11 +78,11 @@ if [[ $variant == test4 || $variant == test4b ]]; then
     grep -Fx '# CONFIG_STATIC_USERMODEHELPER is not set' "$out/.config" || { echo "STATIC_USERMODEHELPER still on" >&2; exit 1; }
     grep -q '^CONFIG_CMDLINE=".*kvm-arm.mode=protected.*bootconfig' "$out/.config" || { echo "GKI CMDLINE lost" >&2; exit 1; }
 fi
-"${mk[@]}" -j"$jobs" Image modules
+"${mk[@]}" -j"$JOBS" Image modules
 grep -Fx "7.3.11-bushi.love-$variant" "$out/include/config/kernel.release"
 test -s "$out/arch/arm64/boot/Image"
 test -s "$out/Module.symvers"
 stage=$(mktemp -d "$root/out/modules-7311.XXXXXX")
-"${mk[@]}" -j"$jobs" INSTALL_MOD_PATH="$stage" INSTALL_MOD_STRIP=1 modules_install
+"${mk[@]}" -j"$JOBS" INSTALL_MOD_PATH="$stage" INSTALL_MOD_STRIP=1 modules_install
 echo "Installed modules: $stage"
 date -Is

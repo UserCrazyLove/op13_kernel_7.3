@@ -3,13 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 K=$PWD
+. "$K/scripts/env_7311.sh"
 variant=${VARIANT:-test2}
 C=$K/src/$([[ $variant == release ]] && echo common-test4-mc || ([[ $variant == test4 || $variant == test4b ]] && echo common-test4 || echo common))
 O=$K/out/gki-7311-$variant
 export KBUILD_KCONFIG="$O/Kconfig.pjz110"
 . "$K/scripts/build_mode_7311.sh"
-export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib LC_ALL=C.UTF-8
 unset KBUILD_MODPOST_WARN KBUILD_MODPOST_NOFINAL KBUILD_EXTRA_SYMBOLS
 
 # stage_vendor supplies a fresh, pinned OP13 source tree. These modules
@@ -34,7 +33,7 @@ if [[ ${1:-} == --oplus ]]; then
             exit 1
         }
     done
-    make -j"${JOBS:-9}" -C "$C" O="$O" M="$extra/src" MO="$extra/obj" \
+    make -j"$JOBS" -C "$C" O="$O" M="$extra/src" MO="$extra/obj" \
         ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION= KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__ \
         modules
     for name in "${modules[@]}"; do
@@ -44,7 +43,11 @@ if [[ ${1:-} == --oplus ]]; then
     exit 0
 fi
 
-T=$(realpath "${VENDOR_SRC:-$K/../port/vendor}")
+T=${VENDOR_SRC:-${OP13_PORT_DIR:-$K/out/ports-7311}/vendor}
+if [[ -z ${VENDOR_SRC:-} && ! -d $T && -d $K/../port/vendor ]]; then
+    T=$K/../port/vendor
+fi
+T=$(realpath "$T")
 MEDIA_WORK=$(realpath "${MEDIA_WORK:?set MEDIA_WORK to verified test2 media work dir}")
 SOC_WORK=$(realpath "${SOC_WORK:?set SOC_WORK to verified test2 SoC work dir}")
 MEDIA_SRC=$MEDIA_WORK/media
@@ -175,7 +178,7 @@ for spec in "${SPECS[@]}"; do
     fi
 
     rc=0
-    make -k -j"${JOBS:-9}" -C "$C" O="$O" M="$T/$dir" MO="$MO" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+    make -k -j"$JOBS" -C "$C" O="$O" M="$T/$dir" MO="$MO" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
         LOCALVERSION= KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__ KERNEL_SRC="$C" KERNEL_ROOT="$C" \
         VENDOR_TREE="$T" MEDIA_SRC="$MEDIA_SRC" CONFIG_ARCH_SUN=y \
         KBUILD_EXTRA_SYMBOLS="$SYMS" NOSTDINC_FLAGS="$BASE_INC" KCFLAGS="$kcflags" \

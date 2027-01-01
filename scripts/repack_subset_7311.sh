@@ -36,8 +36,7 @@ if [[ $OP13_FULL_LTO == 1 ]]; then crc_args+=(--strict); fi
 python3 -I scripts/k618_stage_crc.py "${crc_args[@]}" "$B/Module.symvers.$NAME.before" "$RD/lib/modules"
 rm -f "$B/rd-$NAME.cpio.lz4" "$B/boot-$NAME.img"
 
-export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export LC_ALL=C.UTF-8 RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib
+. "$ROOT/scripts/env_7311.sh"
 export KBUILD_KCONFIG="$O/Kconfig.pjz110"
 export KBUILD_BUILD_HOST=build-host KBUILD_BUILD_USER=build-user KBUILD_BUILD_VERSION=1
 export KBUILD_BUILD_TIMESTAMP="$(git -C "$ROOT/src/common" show -s --format=%cD stable-tip)"
@@ -95,9 +94,9 @@ if [[ ${OP13_KSU:-0} == 1 ]]; then
         grep -qx 'CONFIG_NOMOUNT=y' "$O/.config"
     fi
     cp "$O/.config" "$B/config-$NAME"
-    "${GKI_MAKE[@]}" -j10 security/selinux/ > "$B/selinux-$NAME.log" 2>&1
+    "${GKI_MAKE[@]}" -j"$JOBS" security/selinux/ > "$B/selinux-$NAME.log" 2>&1
 fi
-"${GKI_MAKE[@]}" -j10 Image > "$B/relink-$NAME.log" 2>&1 || { tail -30 "$B/relink-$NAME.log"; exit 1; }
+"${GKI_MAKE[@]}" -j"$JOBS" Image > "$B/relink-$NAME.log" 2>&1 || { tail -30 "$B/relink-$NAME.log"; exit 1; }
 op13_require_kernel
 cmp -s <(awk -F'\t' '$3 == "vmlinux"' "$B/Module.symvers.$NAME.before" | sort) <(sort "$O/vmlinux.symvers")
 
@@ -121,5 +120,7 @@ restore_cfg
 trap - EXIT
 
 ls -lh "$B/boot-$NAME.img"
-cp -f "$B/boot-$NAME.img" "/mnt/d/StudioProjects/OP13-builds/7.3.11-bushi.love-test4b-BRINGUP/boot-$NAME.img"
+if [[ -n ${OP13_EXPORT_DIR:-} ]]; then
+    mkdir -p "$OP13_EXPORT_DIR" && cp -f "$B/boot-$NAME.img" "$OP13_EXPORT_DIR/boot-$NAME.img"
+fi
 echo "READY: boot-$NAME.img"

@@ -1,5 +1,6 @@
 #!/bin/bash
-# fetch.sh: every source input at a pinned revision (shallow), into src/ and ref_8550/. Idempotent.
+# fetch.sh: fetch pinned vendor, module, and tooling inputs into src/ and ref_8550/. Idempotent.
+# Note: src/common (Android 18 ACK + Linux v7.3.11) is prepared by scripts/prepare_gki_7311.sh.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -8,32 +9,33 @@ cd "$ROOT"
 # upstream branches and tags into src/pins.lock for review in a clean checkout.
 # The resolver is ported from
 # walunt236/op13_kernel_6.18 (opt/pins.py, opt/pins.conf). How each one follows:
-#   commit:<id>          that commit, pinned: the kernel itself (every upstream merge brings hundreds
-#                        of changes; it moves only when its pin does)
+#   commit:<id>          that commit, pinned (moves only when its pin does)
 #   branch:<name>        the branch's latest commit
 #   tag:<pattern>        the highest version among the matching tags
 #   ref8550:<file>:<key> the commit the reference port (ref_8550, resolved first) records in its
-#                        provenance: its 6.18 fixes are written against that tree (src/soc must come
+#                        provenance: its baseline fixes are written against that tree (src/soc must come
 #                        out as exactly the tree it records), so these follow it, not their branches
 # path | url | how [| mirror: the same repository elsewhere, tried when url does not answer]
 REF_INPUT="ref_8550|https://github.com/JiaqiLi404/android_kernel_618_for_sm8550.git|branch:main"
 INPUTS=(
-	# ACK android17-6.18-lts, pinned: "Merge 6.18.70 into android17-6.18-lts" (before: 6.18.68, 32ad3c73f569;
-	# 6.18.67, 3a182c7628ca; 6.18.65, c22205f6c5bc; android17-6.18 at 6.18.32, ff4a6c3bb0f4)
-	"src/common|https://android.googlesource.com/kernel/common|commit:8591b9b10dc02509971fa67932853ada7342e29a"
+	# Note: 7.3.11 src/common (Android 18 ACK + Linux v7.3.11) is prepared separately by
+	# scripts/prepare_gki_7311.sh (and patched for OnePlus 13 by scripts/prepare_op13_gki_7311.sh).
+	# ACK android17-6.18-lts (6.18.70) reference tree used by scripts/stage_ports_7311.sh
+	# for regulator sources and Wi-Fi header probes (kept separate from 7.3.11 src/common).
+	"src/common-6.18|https://android.googlesource.com/kernel/common|commit:8591b9b10dc02509971fa67932853ada7342e29a"
 	"src/soc|https://github.com/OnePlusOSS/android_kernel_oneplus_sm8850.git|ref8550:provenance/soc-baseline.json:upstream_revision"
 	"src/mods8850|https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8850.git|ref8550:provenance/upstreams.json:qualcomm-modules"
 	"src/mods8750|https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750.git|branch:oneplus/sm8750_b_16.0.0_oneplus_13"
 	"src/mkbootimg|https://android.googlesource.com/platform/system/tools/mkbootimg|branch:main-kernel-build-2024"
 	# HMBird II, OnePlus' sched_ext scheduler driver (GPL-2.0): OnePlus' own release of it (the OnePlus
-	# 16's native 6.18 driver, adapted for 7.3 by scripts/stage_sched_7311.sh).
+	# 16's native 6.18 driver, adapted for 7.3.11 by scripts/stage_sched_7311.sh).
 	# Kernel side only: the scheduler itself is OnePlus' user-space plugin
 	# (libhmbirdm.so), which is not part of this kernel and not distributed with it
 	"src/hmbird|https://github.com/JlANBA/op13_hmbird_II_6.18.git|branch:main"
-	# fgetpriority (aerath-stuff/fgetpriority, GPL-2.0), built in (tools/prep_common.sh: drivers/fgetpriority):
+	# fgetpriority (aerath-stuff/fgetpriority, GPL-2.0), built into drivers/fgetpriority:
 	# apps can no longer probe other apps' UIDs with getpriority/setpriority/ioprio_get/ioprio_set
 	"src/fgetpriority|https://github.com/aerath-stuff/fgetpriority.git|branch:master"
-	# AnyKernel3 (osm0sis): the flashable zip (scripts/build_ak3.sh). master's scripts, and the arm64-tools
+	# AnyKernel3 (osm0sis): the flashable zip (scripts/build_ak3_7311.sh). master's scripts, and the arm64-tools
 	# branch's tools (magiskboot, busybox, ...: master's are 32-bit ARM)
 	"src/AnyKernel3|https://github.com/osm0sis/AnyKernel3.git|branch:master"
 	"src/AnyKernel3-arm64|https://github.com/osm0sis/AnyKernel3.git|branch:arm64-tools"
@@ -192,7 +194,7 @@ fetch_ksu &
 ksu_pid=$!
 
 # NoMount (maxsteeel/nomount): KernelSU modules' files redirected in the VFS instead of mounted, built
-# in (tools/prep_common.sh: fs/nomount). Hybrid-Mount v6.3.0 supports protocol 24.
+# in (fs/nomount via scripts/prepare_op13_gki_7311.sh). Hybrid-Mount v6.3.0 supports protocol 24.
 # Pin v2.4.1 (protocol 24) and keep history for the Makefile's commit count.
 NOMOUNT_URL=https://github.com/maxsteeel/nomount.git
 NOMOUNT_REV=$(pin src/nomount "$NOMOUNT_URL" commit:76dd549067e6b17eab588fd16cb88984cbe1f517)
@@ -225,7 +227,8 @@ for p in "${pids[@]}" "$msm_pid" "$ksu_pid" "$nomount_pid"; do wait "$p"; done
 
 if [ "${OP13_REFRESH_PINS:-0}" != 1 ]; then cmp "$PINS" "$LOCK"; fi
 
-# the reference's 6.18 SoC integration (6.12 -> 6.18 fixes, plus kalama, which sun does not use)
+# Apply ref_8550's baseline SoC integration (6.12 -> 6.18 fixes, plus kalama, which sun does not use);
+# Linux 7.3.11 module adaptations are staged on top during builds.
 SOC=src/soc
 want=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["target_tree"])' ref_8550/provenance/soc-baseline.json)
 if [ "$(git -C $SOC log -1 --format=%s)" != "Apply reference 6.18 SoC integration" ]; then
