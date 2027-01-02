@@ -3,12 +3,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 K=$PWD
+. "$K/scripts/env_7311.sh"
 variant=${VARIANT:-test2}
 C=$K/src/$([[ $variant == release ]] && echo common-test4-mc || ([[ $variant == test4 || $variant == test4b ]] && echo common-test4 || echo common))
 O=$K/out/gki-7311-$variant
 export KBUILD_KCONFIG="$O/Kconfig.pjz110"
 
-T=$(realpath "${AUDCAM_SRC:-$K/../port/audcam}")
+T=${AUDCAM_SRC:-${OP13_PORT_DIR:-$K/out/ports-7311}/audcam}
+if [[ -z ${AUDCAM_SRC:-} && ! -d $T && -d $K/../port/audcam ]]; then
+    T=$K/../port/audcam
+fi
+T=$(realpath "$T")
 VENDOR_WORK=$(realpath "${VENDOR_WORK:?set VENDOR_WORK to verified test3 vendor work dir}")
 MEDIA_SRC=$(realpath "$VENDOR_WORK/media")
 SOC_WORK=$(realpath "${SOC_WORK:?set SOC_WORK to verified test2 SoC work dir}")
@@ -18,8 +23,6 @@ L=${AUDCAM_LOG:-$OUT/logs}
 OBJ=$OUT/obj
 mkdir -p "$L" "$OBJ"
 
-export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib LC_ALL=C.UTF-8
 unset KBUILD_MODPOST_WARN KBUILD_MODPOST_NOFINAL KBUILD_EXTRA_SYMBOLS
 
 # Base Module.symvers: SoC + Media + test3 Vendor (56)
@@ -140,7 +143,7 @@ for spec in "${SPECS[@]}"; do
     fi
 
     rc=0
-    make -k -j"${JOBS:-9}" -C "$C" O="$O" M="$T/$dir" MO="$MO" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+    make -k -j"$JOBS" -C "$C" O="$O" M="$T/$dir" MO="$MO" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
         LOCALVERSION= KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__ KERNEL_SRC="$C" KERNEL_ROOT="$C" \
         AUDCAM_TREE="$T" MEDIA_SRC="$MEDIA_SRC" CONFIG_ARCH_SUN=y \
         KBUILD_EXTRA_SYMBOLS="$SYMS" NOSTDINC_FLAGS="$BASE_INC" KCFLAGS="$kcflags" \

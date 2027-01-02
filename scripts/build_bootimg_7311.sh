@@ -14,10 +14,8 @@ B=$ROOT/out/boot-$VARIANT
 T=$B/stage
 ST=$ROOT/device/op13/stock
 LOGGER=${OP13_LOGGER:-1}
-JOBS=${JOBS:-10}
 
-export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export LC_ALL=C.UTF-8 RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib
+. "$ROOT/scripts/env_7311.sh"
 export KBUILD_KCONFIG="$O/Kconfig.pjz110"
 export KBUILD_BUILD_HOST=build-host KBUILD_BUILD_USER=build-user KBUILD_BUILD_VERSION=1
 export KBUILD_BUILD_TIMESTAMP="$(git -C "$ROOT/src/common" show -s --format=%cD stable-tip)"

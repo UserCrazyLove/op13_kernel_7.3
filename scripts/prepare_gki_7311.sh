@@ -1,5 +1,6 @@
 #!/bin/bash
-# Only run in a separate test checkout. The EXP3 tree also uses src/common.
+# Prepare src/common at the verified Android 18 ACK + Linux v7.3.11 base tree
+# (tree 02acd9f48d89ea3de6ece4e01214f010626d5622) for OnePlus 13 7.3.11 GKI builds.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ack=eeb97cbfb69f326d2a90a3de6db6b4c7a95b3bf7

@@ -4,13 +4,16 @@
 module=${1:?expected a module name}
 case "$module" in cvchg|uvctl) ;; *) echo "Unknown module: $module" >&2; exit 1 ;; esac
 companion_out=$ROOT/out
+if [[ ${OP13_POWER_TARGET:-exp3} != exp3 ]]; then
+    . "$ROOT/scripts/env_7311.sh"
+fi
 if [[ ${OP13_POWER_TARGET:-exp3} == ksu2 ]]; then
     C=$ROOT/src/common-test4
     O=$ROOT/out/gki-7311-test4b
     REF=$ROOT/scripts
     companion_out=$ROOT/out/power-7311
     charger=$ROOT/out/boot-test4b/stage/rd-ksu2/lib/modules/oplus_chg_v2.ko
-    export KBUILD_KCONFIG="$O/Kconfig.pjz110" RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib
+    export KBUILD_KCONFIG="$O/Kconfig.pjz110"
     export KBUILD_BUILD_TIMESTAMP="$(git -C "$ROOT/src/common" show -s --format=%cD stable-tip)"
     KMAKE=(make -C "$C" O="$O" ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION= KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__)
     release=$(<"$O/include/config/kernel.release")
@@ -23,7 +26,7 @@ elif [[ ${OP13_POWER_TARGET:-exp3} == release ]]; then
     REF=$ROOT/scripts
     companion_out=$ROOT/out/power-7311-release
     charger=$ROOT/out/boot-release/stage/rd/lib/modules/oplus_chg_v2.ko
-    export KBUILD_KCONFIG="$O/Kconfig.pjz110" RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib
+    export KBUILD_KCONFIG="$O/Kconfig.pjz110"
     export KBUILD_BUILD_TIMESTAMP="$(git -C "$ROOT/src/common" show -s --format=%cD stable-tip)"
     KMAKE=(make -C "$C" O="$O" ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION= KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__)
     release=$(<"$O/include/config/kernel.release")

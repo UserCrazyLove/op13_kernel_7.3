@@ -1,5 +1,8 @@
 name: Check downstream
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -13,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check scripts, patch format and source lock
+      - name: Check scripts, patch format, source lock and hygiene
         run: bash scripts/check_sources.sh
       - name: Validate GitHub Actions workflows
         working-directory: ${{ runner.temp }}

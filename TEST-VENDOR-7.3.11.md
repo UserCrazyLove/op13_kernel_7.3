@@ -28,8 +28,8 @@
 
 ## 验证与复测记录
 
-- **源码基线与补丁**：独立仓库 `port/vendor` 基线提交 `09356f66c2c06bce50221ac82d0232955e648077`（树哈希 `bc4d88af4929`），适配提交 `9462a8f550b391b58b04a2236adc2c77c5d8cc0b`（对应 `scripts/vendor-7311.patch` 与 `port/vendor-test3.bundle`），源码内零残留 `build-exp3` 路径引用。
-- **空目录干净重编与签名核验**（`out/vendor-7311.ZBNWSB`）：
+- **源码基线与补丁**：厂商树基线提交 `09356f66c2c06bce50221ac82d0232955e648077`（树哈希 `bc4d88af4929`），适配提交 `9462a8f550b391b58b04a2236adc2c77c5d8cc0b`（对应 `scripts/vendor-7311.patch`，可通过 `scripts/stage_ports_7311.sh` 准备），源码内零残留个人本地绝对路径引用。
+- **空目录干净重编与签名核验**（`out/vendor-7311.*`）：
   - 56/56 模块全部 `OK`，`depmod` 零告警。
   - **341 个 ARM64 外置模块**全部通过 GKI 签名证书验签、**19,168 项**版本化导入 CRC 核对、以及 **473 个模块**无环依赖图校验。
   - `check_vendor_7311.py` 确认关键符号导入无误，含 `oplus_mdmfeature.ko`（`qcom_smem_get`，非空桩）、`oplus_chg_v2.ko`（367 导入：`alarm_start_timer`/`iio_channel_get`/`public_key_verify_signature`/`oplus_cfg_register`/`ufcs_get_ufcs_device`）、`qca_cld3_peach_v2.ko`（588 导入：`cnss_wlan_register_driver`/`cfg80211_connect_done`/`aes_prepareenckey`/`aes_encrypt`/`mac_pton`）、`cnss2.ko`（388 导入）、`ipam.ko`（386 导入）、`msm_video.ko`（256 导入）、`msm_eva.ko`（254 导入）。
@@ -48,13 +48,16 @@
 ## 本地复现
 
 ```bash
-cd /home/bushi/kernel/build-7.3.11/kernel
+cd <repo-root>
 set -o pipefail
-bash scripts/test_vendor_7311.sh out/soc-7311.AtDqnv out/media-7311.8KnYAe | tee ../logs/next-vendor-t3.log
-vendor_stage=$(awk '/^Verified vendor stage: / {print $4}' ../logs/next-vendor-t3.log)
+mkdir -p out/logs
+bash scripts/stage_ports_7311.sh
+# soc_work 与 media_work 分别为前序 test_soc_7311.sh 与 test_media_7311.sh 生成的工作目录
+bash scripts/test_vendor_7311.sh "$soc_work" "$media_work" | tee out/logs/next-vendor-t3.log
+vendor_stage=$(awk '/^Verified vendor stage: / {print $4}' out/logs/next-vendor-t3.log)
 vendor_work="${vendor_stage%/stage}"
 # 全量装载预期因 11 个硬件节点缺失模块返回非零
-bash scripts/virt_vendor_7311.sh "$vendor_work" all > ../logs/next-vendor-all.log 2>&1 || true
-bash scripts/virt_vendor_7311.sh "$vendor_work" virt > ../logs/next-vendor-virt.log 2>&1
-python3 -I scripts/report_vendor_7311.py "$vendor_work" ../logs/next-vendor-all.log ../logs/next-vendor-virt.log
+bash scripts/virt_vendor_7311.sh "$vendor_work" all > out/logs/next-vendor-all.log 2>&1 || true
+bash scripts/virt_vendor_7311.sh "$vendor_work" virt > out/logs/next-vendor-virt.log 2>&1
+python3 -I scripts/report_vendor_7311.py "$vendor_work" out/logs/next-vendor-all.log out/logs/next-vendor-virt.log
 ```

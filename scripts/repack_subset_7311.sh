@@ -2,7 +2,7 @@
 set -euo pipefail
 NAME=${1:?supply subset name, e.g. core2}
 [[ $NAME =~ ^[[:alnum:]_-]+$ ]] || exit 2
-cd /home/bushi/kernel/build-7.3.11/kernel
+cd "$(dirname "$0")/.."
 ROOT=$PWD
 C=$ROOT/src/common-test4
 O=$ROOT/out/gki-7311-test4b
@@ -20,8 +20,7 @@ cp "$O/Module.symvers" "$B/Module.symvers.$NAME.before"
 python3 -I scripts/k618_stage_crc.py "$B/Module.symvers.$NAME.before" "$RD/lib/modules"
 rm -f "$B/rd-$NAME.cpio.lz4" "$B/boot-$NAME.img"
 
-export PATH=/usr/lib/llvm-22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export LC_ALL=C.UTF-8 RUSTUP_TOOLCHAIN=1.98.1 LIBCLANG_PATH=/usr/lib/llvm-22/lib
+. "$ROOT/scripts/env_7311.sh"
 export KBUILD_KCONFIG="$O/Kconfig.pjz110"
 export KBUILD_BUILD_HOST=build-host KBUILD_BUILD_USER=build-user KBUILD_BUILD_VERSION=1
 export KBUILD_BUILD_TIMESTAMP="$(git -C "$ROOT/src/common" show -s --format=%cD stable-tip)"
@@ -75,9 +74,9 @@ if [[ ${OP13_KSU:-0} == 1 ]]; then
         grep -qx 'CONFIG_NOMOUNT=y' "$O/.config"
     fi
     cp "$O/.config" "$B/config-$NAME"
-    "${KMAKE[@]}" -j10 security/selinux/ > "$B/selinux-$NAME.log" 2>&1
+    "${KMAKE[@]}" -j"$JOBS" security/selinux/ > "$B/selinux-$NAME.log" 2>&1
 fi
-"${KMAKE[@]}" -j10 Image > "$B/relink-$NAME.log" 2>&1 || { tail -30 "$B/relink-$NAME.log"; exit 1; }
+"${KMAKE[@]}" -j"$JOBS" Image > "$B/relink-$NAME.log" 2>&1 || { tail -30 "$B/relink-$NAME.log"; exit 1; }
 cmp -s <(awk -F'\t' '$3 == "vmlinux"' "$B/Module.symvers.$NAME.before" | sort) <(sort "$O/vmlinux.symvers")
 
 if [[ ${OP13_KSU:-0} == 1 ]]; then
@@ -100,5 +99,8 @@ restore_cfg
 trap - EXIT
 
 ls -lh "$B/boot-$NAME.img"
-cp -f "$B/boot-$NAME.img" "/mnt/d/StudioProjects/OP13-builds/7.3.11-bushi.love-test4b-BRINGUP/boot-$NAME.img"
+if [[ -n ${OP13_EXPORT_DIR:-} ]]; then
+    mkdir -p "$OP13_EXPORT_DIR"
+    cp -f "$B/boot-$NAME.img" "$OP13_EXPORT_DIR/boot-$NAME.img"
+fi
 echo "READY: boot-$NAME.img"
